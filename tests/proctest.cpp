@@ -59,5 +59,35 @@ int main()
       auto ld = [&] (int, int s2) -> const kk::Sample* { return m.bank.get (s2); };
       const double d0 = kk::featDist (kk::featOf (kk::renderKick (before, 44100.0, ld), 44100.0), ri.feat), d1 = kk::featDist (kk::featOf (kk::renderKick (after, 44100.0, ld), 44100.0), ri.feat);
       std::printf ("      match distance %.1f -> %.1f\n", d0, d1); CHECK (d1 < d0, "match brings the kick closer to the reference"); }
+
+    // ---- v2: stereo, mixer, styles, old saves ----
+    {
+        KickProcessor v; v.setPlayConfigDetails (0, 2, 44100.0, 512); v.prepareToPlay (44100.0, 512); v.loadFactory (0); v.keyMode = 0;
+        v.setParam ("mBPan", 80.0); v.setParam ("mBWid", 150.0); v.setParam ("mL1Wid", 160.0);
+        for (int i = 0; i < 100; ++i) { pump (50); auto pb = v.published(); if (pb && pb->base && ! pb->base->pcmR.empty()) break; }
+        juce::AudioBuffer<float> t2 (2, 512); juce::MidiBuffer nn; v.processBlock (t2, nn);
+        auto pb = v.published(); CHECK (pb && pb->base && ! pb->base->pcmR.empty(), "pan and width make a stereo kick");
+        double side = 0; if (pb && pb->base && pb->base->pcmL.size() == pb->base->pcmR.size()) for (size_t i = 0; i < pb->base->pcmL.size(); ++i) side = std::max (side, (double) std::abs (pb->base->pcmL[i] - pb->base->pcmR[i]));
+        CHECK (side > 0.01, "left and right differ");
+        juce::AudioBuffer<float> st (2, 512 * 40); juce::MidiBuffer hit; hit.addEvent (juce::MidiMessage::noteOn (1, 60, 0.8f), 0); st.clear();
+        for (int b = 0; b < 40; ++b) { juce::AudioBuffer<float> blk (2, 512); blk.clear(); juce::MidiBuffer m; if (b == 0) m = hit; v.processBlock (blk, m); for (int c = 0; c < 2; ++c) st.copyFrom (c, b * 512, blk, c, 0, 512); }
+        double dd = 0; for (int i = 0; i < 512 * 40; ++i) dd = std::max (dd, (double) std::abs (st.getSample (0, i) - st.getSample (1, i)));
+        CHECK (dd > 0.01, "the host output is stereo, left and right differ");
+        CHECK (pb && pb->base && pb->base->peaks.v[1] > 0.01f && pb->base->peaks.v[5] == 0.f, "mixer peaks: body has level, empty layer 3 has none");
+        v.setParam ("sweep", 1400.0); v.setParam ("startHz", 900.0); pump (400);
+        auto e = v.getEnv(); CHECK (e.empty() || e.back().ms <= 1400.0 + 1e-6, "sweep up to 1400 ms keeps dots inside the range");
+        v.applyStyle (2); pump (600);
+        CHECK (v.getParam (kk::specIndex ("d1on")) > 0.5 && v.getParam (kk::specIndex ("tokClean")) > 0.5 && v.getParam (kk::specIndex ("style")) == 2.0, "Raw style turns stage 1 and tok clean on");
+        auto pb2 = v.published(); CHECK (pb2 && pb2->base && ! pb2->base->pcm.empty(), "a style renders");
+    }
+    {   // a save from v0.1 (no mixer, stage or reverse keys, kkver 1) loads with defaults that leave the sound unchanged
+        KickProcessor o; o.loadFactory (3); const auto before = o.snapshot();
+        juce::ValueTree old ("STATE"); old.setProperty ("kkver", 1, nullptr);
+        for (int i = 0; i < kk::id::NPARAMS; ++i) { const juce::String id (kk::SPEC[i].id); if (id.startsWith ("m") && id.length() >= 4 && id != "monoBelow") continue; if (id.startsWith ("d") && id.length() >= 3 && juce::CharacterFunctions::isDigit (id[1])) continue; if (id == "tokClean" || id == "monoBelow" || id == "style" || id.startsWith ("rv")) continue;
+            juce::ValueTree c ("PARAM"); c.setProperty ("id", id, nullptr); c.setProperty ("value", before.v[(size_t) i], nullptr); old.appendChild (c, nullptr); }
+        KickProcessor n; n.loadStateTree (old, false); const auto after = n.snapshot();
+        bool defaults = true; for (int i = 0; i < kk::id::NPARAMS; ++i) { const juce::String id (kk::SPEC[i].id); const bool isNew = (id.startsWith ("m") && id.length() >= 4 && id != "monoBelow") || (id.startsWith ("d") && id.length() >= 3 && juce::CharacterFunctions::isDigit (id[1])) || id == "tokClean" || id == "monoBelow" || id == "style" || id.startsWith ("rv"); if (isNew && std::abs (after.v[(size_t) i] - kk::SPEC[i].def) > 1e-4 * std::max (1.0, std::abs (kk::SPEC[i].def))) { defaults = false; std::printf ("      not default: %s\n", kk::SPEC[i].id); } }
+        CHECK (defaults, "a v0.1 save loads with default mixer, stage and reverse values");
+    }
     std::printf (fails ? "PROC TEST FAILED\n" : "PROC TEST OK\n"); return fails ? 1 : 0;
 }

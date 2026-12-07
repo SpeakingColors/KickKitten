@@ -9,13 +9,17 @@ using namespace kk;
 
 namespace
 {
-struct LItem { const char *tag, *cls, *id, *kid, *text, *tip; int x, y, w, h; };
+struct LItem { const char *tag, *cls, *id, *kid, *text, *tip; int x, y, w, h, pg; };   // pg: 0 kick page (and always-visible chrome), 1 hardstyle, 3 mixer
 #include "ui/LayoutTable.inc"
 
 const LItem* byId (const char* id) { for (auto& i : kItems) if (std::strcmp (i.id, id) == 0 && *id) return &i; return nullptr; }
 const LItem* byKid (const char* k) { for (auto& i : kItems) if (std::strcmp (i.kid, k) == 0 && *k) return &i; return nullptr; }
 Rectangle<int> rect (const LItem* i) { return i ? Rectangle<int> (i->x, i->y, i->w, i->h) : Rectangle<int>(); }
 bool clsIs (const LItem& i, const char* first) { return String (i.cls).upToFirstOccurrenceOf (" ", false, false) == first; }
+String U (const char* s) { return String::fromUTF8 (s); }
+const LItem* byText (int pg, const char* tag, const String& text, int nth = 0)
+{ int n = 0; for (auto& i : kItems) if (i.pg == pg && std::strcmp (i.tag, tag) == 0 && U (i.text).equalsIgnoreCase (text) && n++ == nth) return &i; return nullptr; }
+const LItem* byKidPg (int pg, const char* k) { for (auto& i : kItems) if (i.pg == pg && std::strcmp (i.kid, k) == 0 && *k) return &i; return nullptr; }
 
 namespace col
 {
@@ -114,7 +118,7 @@ struct KickEditor::Content : public Component, private Timer
         float start = 0;
     };
 
-    enum class BS { normal, mini, chip, arrow, pick };
+    enum class BS { normal, mini, chip, arrow, pick, tab };
     struct Btn : public Hov
     {
         String text; BS style; bool on = false, disabled = false; std::function<void()> onClick; Colour textCol = col::text;
@@ -124,6 +128,7 @@ struct KickEditor::Content : public Component, private Timer
             auto b = getLocalBounds().toFloat().reduced (0.5f);
             const bool hot = isMouseOver();
             Colour bg = on ? col::sel : (hot ? col::btnh : col::btn); if (style == BS::chip) bg = col::display;
+            if (style == BS::tab && on) { g.setColour (col::curve); g.fillRoundedRectangle (b, 4.f); g.setColour (col::ground); g.setFont (sans (13.f, true, 0.1f)); g.drawText (text, b, Justification::centred, true); return; }
             g.setColour (bg); g.fillRoundedRectangle (b, style == BS::chip ? 3.f : 4.f);
             g.setColour (on ? col::selb : (style == BS::chip && hot ? col::selb : col::line)); g.drawRoundedRectangle (b, style == BS::chip ? 3.f : 4.f, 1.f);
             g.setColour (disabled ? col::dim.withAlpha (0.5f) : textCol);
@@ -232,13 +237,29 @@ struct KickEditor::Content : public Component, private Timer
     TextEditor bpmBox; Btn *selKey = nullptr, *selBass = nullptr;
     std::vector<Component*> glueGroup, renderGroup;
     Btn* zPct = nullptr;
+    // pages: 0 Kick, 1 Hardstyle, 3 Mixer (the numbers of the mockup). The Kick page parts live in kickLayer.
+    struct Layer : public Component { Layer() { setInterceptsMouseClicks (false, true); } };
+    Layer kickLayer, hardLayer, mixLayer; int page = 0, envZ = 100;
+    Btn* tabBtn[3] {}; Btn* envZoomBtn = nullptr; Btn* styBtn[5] {}; Btn* selKey2 = nullptr; Chip *chipKey2 = nullptr, *chipRvEnd = nullptr; Canvas* cvRoute = nullptr;
+    struct PTog { Btn* b; int idx; }; std::vector<PTog> ptogs;
+    struct PSel { Btn* b; int idx; std::vector<String> names; }; std::vector<PSel> psels;
+    std::vector<Canvas*> faders;
+    void setPage (int n); void buildPages(); void buildHardPage(); void buildMixPage(); void tickPages();
+    int envRng() const;
+    void keyMenu (Btn* target);
+    Btn* mkBtn (Component& parent, const LItem* it, BS style, const String& text, std::function<void()> fn)
+    { auto* b = btns.add (new Btn (*this, style, text)); if (it) { b->setBounds (rect (it)); b->tip = U (it->tip); } b->onClick = std::move (fn); parent.addAndMakeVisible (b); return b; }
+    Btn* mkParamToggle (Component& parent, const LItem* it, const String& text);
+    Btn* mkParamSelect (Component& parent, const LItem* it, int idx, std::vector<String> names);
+    Chip* mkChip (Component& parent, const LItem* it) { auto* c2 = chips.add (new Chip()); c2->setBounds (rect (it)); parent.addAndMakeVisible (c2); return c2; }
+    bool shown (const LItem& it) const { return it.pg == 0 ? (page == 0 || it.y < 48 || it.y >= 790) : it.pg == page; }
     std::vector<EnvDot> dragEnv; int dragK = -1; int dragType = 0; // 0 none, 1 dot, 2 segment
     double dragOx = 0, dragOy = 0, dragSeg = 0;
     std::vector<float> refMags; double refSr = 44100; String refName;
     RefInfo refInfo; Btn* matchBtn = nullptr; std::thread matchTh; std::atomic<bool> matchStop { false }, matching { false }; std::atomic<int> matchPct { 0 };
     void runMatch();
     // Render tab
-    std::vector<float> rendBuf; double rendSr = 44100, rendHz = 55; uint64_t rendGen = 0; int rendKey = -1;
+    std::vector<float> rendBuf, rendL, rendR; double rendSr = 44100, rendHz = 55; uint64_t rendGen = 0; int rendKey = -1;
     Canvas* cvRender = nullptr; Btn *rKeyBtn = nullptr, *rGenBtn = nullptr; Chip *chipRInfo = nullptr, *chipRStale = nullptr; TextEditor rVelBox;
     void genRender(); void exportRender(); void dragRenderOut(); void updateRenderChips();
     ~Content() override { matchStop = true; if (matchTh.joinable()) matchTh.join(); }
@@ -254,8 +275,9 @@ namespace
 std::vector<EnvDot> legacyEnv (const Params& P)
 {
     const double sw = P[id::sweep], tl = P[id::tailHz], st = P[id::startHz], cv = P[id::curve];
-    auto fe = [&] (double t) { return tl + (st - tl) * std::exp (-3 * std::pow (t / sw, cv)); };
-    const double T[3] = { 0, std::min (sw, 90.0), std::min (100.0, std::max (sw * 2.4, sw + 4)) };
+    auto fe = [&] (double t) { return tl + (st - tl) * std::exp (-3 * std::pow (t / std::max (sw, 1.0), cv)); };
+    const double sw1 = std::max (sw, 1.0); double T1 = std::min (sw1, 1400.0 * 0.7); const double T2 = std::min (1400.0, std::max (sw1 * 2.4, sw1 + 4)); if (T2 < T1 + 2) T1 = T2 - 2;
+    const double T[3] = { 0, T1, T2 };
     std::vector<EnvDot> pts { { T[0], fe (T[0]), 0 }, { T[1], fe (T[1]), 0 }, { T[2], fe (T[2]), 0 } };
     pts[2].hz = tl;
     for (int i = 0; i < 2; ++i)
@@ -309,12 +331,12 @@ struct PitchCanvas : public KickEditor::Content::Canvas
 {
     using Canvas = KickEditor::Content::Canvas;
     explicit PitchCanvas (KickEditor::Content& o) : Canvas (o) {}
-    struct Geo { double l, r, t, b; };
-    Geo gm() const { return { 44, (double) getWidth() - 46, 12, (double) getHeight() - 22 }; }
+    struct Geo { double l, r, t, b, rng; };
+    Geo gm() const { return { 44, (double) getWidth() - 46, 12, (double) getHeight() - 22, (double) c.envRng() }; }
     static double fyOf (double f, const Geo& g) { return g.t + (1 - std::log (f / 20) / std::log (200.0)) * (g.b - g.t); }
-    static double fxOf (double ms, const Geo& g) { return g.l + ms / 100 * (g.r - g.l); }
+    static double fxOf (double ms, const Geo& g) { return g.l + ms / g.rng * (g.r - g.l); }
     static double toHz (double y, const Geo& g) { return 20 * std::pow (200.0, 1 - (y - g.t) / (g.b - g.t)); }
-    static double toMs (double x, const Geo& g) { return (x - g.l) / (g.r - g.l) * 100; }
+    static double toMs (double x, const Geo& g) { return (x - g.l) / (g.r - g.l) * g.rng; }
     std::vector<EnvDot> dots() const { auto e = c.proc.getEnv(); return e.size() >= 2 ? e : legacyEnv (c.proc.snapshot()); }
     struct H { int type = 0, k = -1; };   // 1 dot, 2 segment
     H hit (Point<double> p) const
@@ -346,7 +368,7 @@ struct PitchCanvas : public KickEditor::Content::Canvas
         if (dragType == 1 && dragK < n)
         {
             const int k = dragK;
-            d[(size_t) k].ms = clampd (toMs (p.x - dragOx, g), k == 0 ? 0 : d[(size_t) k - 1].ms + 1, k < n - 1 ? d[(size_t) k + 1].ms - 1 : 100);
+            d[(size_t) k].ms = clampd (toMs (p.x - dragOx, g), k == 0 ? 0 : d[(size_t) k - 1].ms + 1, k < n - 1 ? d[(size_t) k + 1].ms - 1 : g.rng);
             const double hz = clampd (toHz (p.y - dragOy, g), 20, 4000);
             d[(size_t) k].hz = hz;
             if (k == 0 || k == n - 1) { auto* par = c.proc.apvts.getParameter (k == 0 ? "startHz" : "tailHz"); par->setValueNotifyingHost (par->convertTo0to1 ((float) hz)); }
@@ -373,7 +395,7 @@ struct PitchCanvas : public KickEditor::Content::Canvas
             return; }
         if (p.x < g.l || p.x > g.r || p.y < g.t || p.y > g.b) return;
         ensure(); auto d = c.proc.getEnv(); if (d.size() >= 8) return;
-        const double ms = clampd (toMs (p.x, g), 1, 99); size_t k = 1; while (k < d.size() && d[k].ms < ms) ++k;
+        const double ms = clampd (toMs (p.x, g), 1, g.rng - 1); size_t k = 1; while (k < d.size() && d[k].ms < ms) ++k;
         if (d[k - 1].ms > ms - 1 || (k < d.size() && d[k].ms < ms + 1)) return;
         d.insert (d.begin() + (long) k, { ms, clampd (toHz (p.y, g), 20, 4000), 0.0 }); c.proc.setEnv (d);
     }
@@ -435,6 +457,8 @@ struct PianoView : public Component
 KickEditor::Content::Content (KickEditor& o, KickProcessor& p) : owner (o), proc (p)
 {
     setSize (kW, kH); setWantsKeyboardFocus (true);
+    kickLayer.setBounds (0, 0, kW, kH); hardLayer.setBounds (0, 0, kW, kH); mixLayer.setBounds (0, 0, kW, kH);
+    addAndMakeVisible (kickLayer); addChildComponent (hardLayer); addChildComponent (mixLayer);
     bpmBox.setInputRestrictions (3, "0123456789"); bpmBox.setJustification (Justification::centred); bpmBox.setFont (mono (12.f));
     bpmBox.setColour (TextEditor::backgroundColourId, col::display); bpmBox.setColour (TextEditor::outlineColourId, col::line); bpmBox.setColour (TextEditor::textColourId, col::text);
     bpmBox.setText (String ((int) p.bpm.load()), false);
@@ -443,6 +467,10 @@ KickEditor::Content::Content (KickEditor& o, KickProcessor& p) : owner (o), proc
     // settings
     { auto f = proc.presetDir().getParentDirectory().getChildFile ("settings.txt"); if (f.existsAsFile()) bubblesOn = ! f.loadFileAsString().contains ("bubbles=0"); }
     build();
+    {   // the Kick page parts (everything in the page area) go into one layer, so a page switch hides them together
+        Array<Component*> kids; for (auto* c : getChildren()) kids.add (c);
+        for (auto* c : kids) { if (c == &kickLayer || c == &hardLayer || c == &mixLayer) continue; const int cy = c->getBounds().getCentreY(); if (cy >= 48 && cy < 790) kickLayer.addChildComponent (c); }
+    }
     addChildComponent (tipBox); tipBox.setInterceptsMouseClicks (false, false);
     startTimerHz (30); refreshUi();
 }
@@ -453,9 +481,10 @@ void KickEditor::Content::build()
         if (clsIs (it, "knob"))
         {
             const int idx = specIndex (it.kid); if (idx < 0) continue;
-            auto* k = knobs.add (new Knob (*this, idx, it.w < 60)); k->setBounds (it.x, it.y, it.w, it.h); k->tip = it.tip; addAndMakeVisible (k);
+            auto* k = knobs.add (new Knob (*this, idx, it.w < 60)); k->setBounds (it.x, it.y, it.w, it.h); k->tip = U (it.tip);
+            (it.pg == 1 ? (Component&) hardLayer : it.pg == 3 ? (Component&) mixLayer : (Component&) *this).addAndMakeVisible (k);
         }
-    buildPresetBar(); buildPitch(); buildScopes(); buildLayers(); buildPlay(); buildGlueRender();
+    buildPresetBar(); buildPitch(); buildScopes(); buildLayers(); buildPlay(); buildGlueRender(); buildPages();
 }
 
 void KickEditor::Content::buildPresetBar()
@@ -479,12 +508,12 @@ void KickEditor::Content::buildPitch()
     pc->setBounds (rect (byId ("cvPitch"))); pc->tip = ""; addAndMakeVisible (pc);
     pc->draw = [this] (Graphics& g, int w, int h)
     {
-        const Params P = proc.snapshot(); const PitchCanvas::Geo gm { 44, (double) w - 46, 12, (double) h - 22 };
+        const Params P = proc.snapshot(); const PitchCanvas::Geo gm { 44, (double) w - 46, 12, (double) h - 22, (double) envRng() };
         auto FY = [&] (double f) { return PitchCanvas::fyOf (f, gm); }; auto FX = [&] (double ms) { return PitchCanvas::fxOf (ms, gm); };
         g.setColour (col::grid);
         for (double f : { 25, 50, 100, 200, 400, 800, 1600, 3200 }) { const float y = (float) FY (f); g.drawHorizontalLine ((int) y, (float) gm.l, (float) gm.r); txt (g, String ((int) f), (float) gm.l - 5, y + 3, col::cap, Justification::right); }
         txt (g, "Hz", 8, (float) gm.b + 12, col::cap, Justification::left);
-        for (int ms = 0; ms <= 100; ms += 10) { const float x = (float) FX (ms); g.setColour (col::grid); g.drawVerticalLine ((int) x, (float) gm.t, (float) gm.b); txt (g, String (ms), x, (float) gm.b + 12, col::cap, Justification::centred); }
+        for (int q = 0; q <= 10; ++q) { const double ms = q * gm.rng / 10; const float x = (float) FX (ms); g.setColour (col::grid); g.drawVerticalLine ((int) x, (float) gm.t, (float) gm.b); txt (g, String ((int) std::lround (ms)), x, (float) gm.b + 12, col::cap, Justification::centred); }
         txt (g, "ms", (float) gm.r + 4, (float) gm.b + 12, col::cap, Justification::left);
         g.setColour (col::body.withAlpha (0.08f)); g.fillRect (Rectangle<float> ((float) gm.l, (float) FY (300), (float) (gm.r - gm.l), (float) (FY (120) - FY (300))));
         g.setColour (col::sub.withAlpha (0.08f)); g.fillRect (Rectangle<float> ((float) gm.l, (float) FY (60), (float) (gm.r - gm.l), (float) (FY (40) - FY (60))));
@@ -496,7 +525,7 @@ void KickEditor::Content::buildPitch()
         Path cv;
         for (int i = 0; i <= 200; ++i)
         {
-            const double ms = i / 2.0; const double f = hasEnv ? envValue (E, ms) : P[id::tailHz] + (P[id::startHz] - P[id::tailHz]) * std::exp (-3 * std::pow (ms / P[id::sweep], P[id::curve]));
+            const double ms = i / 200.0 * gm.rng; const double f = hasEnv ? envValue (E, ms) : (P[id::sweep] > 0 ? P[id::tailHz] + (P[id::startHz] - P[id::tailHz]) * std::exp (-3 * std::pow (ms / P[id::sweep], P[id::curve])) : P[id::tailHz]);
             const float x = (float) FX (ms), y = (float) FY (clampd (f, 20, 4000)); if (i) cv.lineTo (x, y); else cv.startNewSubPath (x, y);
         }
         g.setColour (col::curve); g.strokePath (cv, PathStrokeType (2.f));
@@ -532,6 +561,7 @@ void KickEditor::Content::buildPitch()
         }
     };
     envResetBtn = addBtn (byId ("envReset"), BS::mini, "Simple curve", [this] { proc.setEnv ({}); });
+    envZoomBtn = addBtn (byId ("envZoom"), BS::mini, "100 ms", [this] { static const int st[] = { 100, 200, 400, 800, 1400 }; int k = 0; for (int i = 0; i < 5; ++i) if (st[i] == envZ) k = i; envZ = st[(k + 1) % 5]; cvPitch->repaint(); });
     auto* keyCap = byId ("keySel");
     selKey = addBtn (keyCap, BS::normal, "Free", [this]
     {
@@ -645,7 +675,7 @@ void KickEditor::Content::buildScopes()
         txt (g, "bass zone", (float) Xp (beat / 4) + 4, (float) (y0 + 12), col::warn, Justification::left, 9.f);
     });
     // the three chips under the timing display have no ids: take them by position
-    { std::vector<const LItem*> cs; for (auto& it : kItems) if (std::strcmp (it.tag, "span") == 0 && clsIs (it, "chip") && it.id[0] == 0 && it.y >= 480 && it.y <= 520 && it.x < 1000) cs.push_back (&it);
+    { std::vector<const LItem*> cs; for (auto& it : kItems) if (it.pg == 0 && std::strcmp (it.tag, "span") == 0 && clsIs (it, "chip") && it.id[0] == 0 && it.y >= 480 && it.y <= 520 && it.x < 1000) cs.push_back (&it);
       if (cs.size() >= 3) { chipTail = addChip (cs[0]); chipPct = addChip (cs[1]); chipFirst = addChip (cs[2]); } }
     chipPk = addChip (byId ("rpk")); chipRms = addChip (byId ("rrms")); chipLufs = addChip (byId ("rlufs"));
     polBtn = addBtn (byId ("polBtn"), BS::normal, String::fromUTF8 ("\xc3\x98"), [this] { proc.setPol (proc.getPol() < 0 ? 1.0 : -1.0); refreshUi(); });
@@ -669,7 +699,7 @@ void KickEditor::Content::buildScopes()
 
 void KickEditor::Content::buildLayers()
 {
-    std::vector<const LItem*> bs; for (auto& it : kItems) if (std::strcmp (it.tag, "button") == 0 && (clsIs (it, "ar") || clsIs (it, "pick") || clsIs (it, "ld") || clsIs (it, "pl"))) bs.push_back (&it);
+    std::vector<const LItem*> bs; for (auto& it : kItems) if (it.pg == 0 && std::strcmp (it.tag, "button") == 0 && (clsIs (it, "ar") || clsIs (it, "pick") || clsIs (it, "ld") || clsIs (it, "pl"))) bs.push_back (&it);
     for (int l = 0; l < 3 && (int) bs.size() >= (l + 1) * 5; ++l)
     {
         const LItem* pv = bs[(size_t) l * 5]; const LItem* pk = bs[(size_t) l * 5 + 1]; const LItem* nx = bs[(size_t) l * 5 + 2]; const LItem* ld = bs[(size_t) l * 5 + 3]; const LItem* pl = bs[(size_t) l * 5 + 4];
@@ -708,6 +738,189 @@ void KickEditor::Content::buildLayers()
     {
         StringArray subs; for (int i = 0; i < kBankCount; ++i) if (gp == kBankInfo[i].group && ! subs.contains (kBankInfo[i].sub)) subs.add (kBankInfo[i].sub);
         for (auto& sb : subs) for (int i = 0; i < kBankCount; ++i) if (gp == kBankInfo[i].group && sb == kBankInfo[i].sub) order.push_back (i + 8);
+    }
+}
+
+//==============================================================================
+// Pages: Kick (0), Hardstyle (1), Mixer (3). The numbers are the ones of the mockup.
+struct FaderCanvas : public KickEditor::Content::Canvas
+{
+    using Canvas = KickEditor::Content::Canvas;
+    int idx, part; double mn, mx; std::vector<int> ticks; float lastNorm = -1.f; const void* lastPub = nullptr; float start = 0;
+    FaderCanvas (KickEditor::Content& o, int i, int pt, double a, double b, std::vector<int> tk) : Canvas (o), idx (i), part (pt), mn (a), mx (b), ticks (std::move (tk))
+    {
+        setMouseCursor (MouseCursor::UpDownResizeCursor);
+        draw = [this] (Graphics& g, int w, int h) { paintFader (g, w, h); };
+    }
+    static void txt (Graphics& g, const String& s, float x, float y, Colour col2, Justification j, float h = 10.f, bool bold = false) { KickEditor::Content::txt (g, s, x, y, col2, j, h, bold); }
+    RangedAudioParameter* par() const { return c.proc.apvts.getParameter (SPEC[idx].id); }
+    double yOf (double d, double h) const { return 24 + (1 - (d - mn) / (mx - mn)) * (h - 40); }
+    double dOf (double y, double h) const { return clampd (mn + (1 - (y - 24) / (h - 40)) * (mx - mn), mn, mx); }
+    void tick() { const float n = par()->getValue(); const void* p = c.pub.get(); if (n != lastNorm || p != lastPub) { lastNorm = n; lastPub = p; repaint(); } }
+    void paintFader (Graphics& g, int w, int h)
+    {
+        const double v = c.proc.getParam (idx);
+        g.setColour (col::grid);
+        for (int d : ticks) { const float y = (float) yOf (d, h); g.drawHorizontalLine ((int) y, 22.f, (float) w - 4); txt (g, String (d), 20.f, y + 3, col::cap, Justification::right, 9.f); }
+        double pk = 0;
+        if (c.pub && c.pub->base) { if (part >= 0) pk = c.pub->base->peaks.v[part]; else for (float s : c.pub->base->pcm) pk = std::max (pk, (double) std::abs (s)); }
+        const double pd = pk > 1e-5 ? 20 * std::log10 (pk) : mn; const float bx = 26.f, bw = 18.f;
+        g.setColour (col::grid); g.fillRect (bx, (float) yOf (mx, h), bw, (float) (yOf (mn, h) - yOf (mx, h)));
+        if (pd > mn)
+        {
+            ColourGradient gm (col::clip, 0.f, (float) yOf (mx, h), col::ok, 0.f, (float) yOf (mn, h), false);
+            gm.addColour (0.15, col::warn); gm.addColour (0.4, col::ok); g.setGradientFill (gm);
+            const float y0 = (float) yOf (clampd (pd, mn, mx), h); g.fillRect (bx, y0, bw, (float) yOf (mn, h) - y0);
+        }
+        const float fx0 = bx + bw + 14.f; g.setColour (col::line); g.drawLine (fx0 + 10.f, (float) yOf (mx, h), fx0 + 10.f, (float) yOf (mn, h), 3.f);
+        const float fy0 = (float) yOf (v, h); g.setColour (col::read); g.fillRoundedRectangle (fx0 - 4.f, fy0 - 7.f, 28.f, 14.f, 3.f); g.setColour (col::ground); g.fillRect (fx0 - 2.f, fy0 - 1.f, 24.f, 2.f);
+        txt (g, String (v > 0 ? "+" : "") + String (v, 1) + " dB", (float) w - 4.f, (float) h - 3.f, col::read, Justification::right, 10.f, true);
+        txt (g, pd > mn ? String (pd, 1) + " dB" : String ("-inf"), bx + bw / 2.f + 4.f, 14.f, col::dim, Justification::left, 9.f);
+    }
+    void setFrom (const MouseEvent& e) { par()->setValueNotifyingHost (par()->convertTo0to1 ((float) (std::round (dOf (e.position.y, getHeight()) * 10) / 10))); c.proc.presetEdited = true; repaint(); }
+    void mouseDown (const MouseEvent& e) override { Canvas::mouseDown (e); par()->beginChangeGesture(); setFrom (e); }
+    void mouseDrag (const MouseEvent& e) override { setFrom (e); }
+    void mouseUp (const MouseEvent&) override { par()->endChangeGesture(); }
+    void mouseDoubleClick (const MouseEvent&) override { par()->beginChangeGesture(); par()->setValueNotifyingHost (par()->getDefaultValue()); par()->endChangeGesture(); repaint(); }
+    void mouseWheelMove (const MouseEvent& e, const MouseWheelDetails& w) override
+    { if (w.deltaY == 0) return; par()->beginChangeGesture(); par()->setValueNotifyingHost (par()->convertTo0to1 ((float) clampd (c.proc.getParam (idx) + (w.deltaY > 0 ? 1.0 : -1.0) * (e.mods.isShiftDown() ? 0.1 : 1.0), mn, mx))); par()->endChangeGesture(); repaint(); }
+};
+
+int KickEditor::Content::envRng() const
+{
+    const double sw = proc.getParam (id::sweep); const auto E = proc.getEnv();
+    const double last = E.size() >= 2 ? E.back().ms : std::min (1400.0, std::max (sw * 2.4, sw + 4)), need = std::max (last, (double) envZ);
+    for (int s : { 100, 200, 400, 800, 1400 }) if (need <= s) return s;
+    return 1400;
+}
+
+void KickEditor::Content::setPage (int n)
+{
+    page = n; kickLayer.setVisible (n == 0); hardLayer.setVisible (n == 1); mixLayer.setVisible (n == 3);
+    const int pg[3] = { 0, 1, 3 }; for (int i = 0; i < 3; ++i) if (tabBtn[i]) { tabBtn[i]->on = pg[i] == n; tabBtn[i]->repaint(); }
+    hideTip(); for (auto* c2 : canvases) c2->repaint(); refreshUi(); repaint();
+}
+
+KickEditor::Content::Btn* KickEditor::Content::mkParamToggle (Component& parent, const LItem* it, const String& text)
+{
+    const int idx = specIndex (it->kid); if (idx < 0) return nullptr;
+    auto* b = mkBtn (parent, it, BS::normal, text, [this, idx] { proc.setParam (SPEC[idx].id, proc.getParam (idx) > 0.5 ? 0.0 : 1.0); });
+    ptogs.push_back ({ b, idx }); b->on = proc.getParam (idx) > 0.5; return b;
+}
+KickEditor::Content::Btn* KickEditor::Content::mkParamSelect (Component& parent, const LItem* it, int idx, std::vector<String> names)
+{
+    Btn* b = nullptr;
+    b = mkBtn (parent, it, BS::normal, "", [this, idx, &parent, names] { (void) parent; });
+    psels.push_back ({ b, idx, names });
+    const size_t k = psels.size() - 1;
+    b->onClick = [this, k]
+    {
+        auto& ps = psels[k]; PopupMenu m; const int cur = (int) std::lround (proc.getParam (ps.idx));
+        for (int i = 0; i < (int) ps.names.size(); ++i) m.addItem (i + 1, ps.names[(size_t) i], true, i == cur);
+        m.showMenuAsync (PopupMenu::Options().withTargetComponent (ps.b), [this, k] (int r) { if (r > 0) { proc.setParam (SPEC[psels[k].idx].id, (double) (r - 1)); tickPages(); } });
+    };
+    return b;
+}
+
+void KickEditor::Content::keyMenu (Btn* target)
+{
+    PopupMenu m; m.addItem (1, "Free");
+    for (int mi = 23; mi <= 39; ++mi) m.addItem (100 + mi, String (kNoteNames[mi % 12]) + String (mi / 12 - 1));
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (target), [this] (int r) { if (r >= 100) proc.setParam ("tailHz", 440.0 * std::pow (2.0, ((r - 100) - 69) / 12.0)); });
+}
+
+void KickEditor::Content::tickPages()
+{
+    for (auto& t : ptogs) { const bool on = proc.getParam (t.idx) > 0.5; if (t.b->on != on) { t.b->on = on; t.b->repaint(); } }
+    for (auto& s : psels)
+    {
+        const int v = jlimit (0, (int) s.names.size() - 1, (int) std::lround (proc.getParam (s.idx)));
+        const String txt2 = s.names[(size_t) v] + String::fromUTF8 (" \xe2\x96\xbe"); if (s.b->text != txt2) { s.b->text = txt2; s.b->repaint(); }
+    }
+    for (auto* f : faders) ((FaderCanvas*) f)->tick();
+    if (envZoomBtn) { const String z = String (envRng()) + " ms"; if (envZoomBtn->text != z) { envZoomBtn->text = z; envZoomBtn->repaint(); } }
+}
+
+void KickEditor::Content::buildPages()
+{
+    // header page buttons
+    const char* names[3] = { "KICK", "HARDSTYLE", "MIXER" }; const int pg[3] = { 0, 1, 3 };
+    for (int i = 0; i < 3; ++i)
+        if (auto* it = byText (0, "button", names[i])) { tabBtn[i] = addBtn (it, BS::tab, names[i], [this, i, pg] { setPage (pg[i]); }); tabBtn[i]->on = i == 0; }
+    buildHardPage(); buildMixPage();
+}
+
+void KickEditor::Content::buildHardPage()
+{
+    static const char* sty[5] = { "EUPHORIC", "RAW", "HARDCORE", "UK HARDCORE", "TRANCE" };
+    for (int i = 0; i < 5; ++i)
+        if (auto* it = byText (1, "button", sty[i])) styBtn[i] = mkBtn (hardLayer, it, BS::normal, sty[i], [this, i] { proc.applyStyle (i + 1); refreshUi(); auditionSoon(); });
+    // key select and its chip
+    if (auto* it = byText (1, "select", "Free", 0)) { (void) it; }
+    for (auto& it : kItems) if (it.pg == 1 && std::strcmp (it.tag, "select") == 0 && it.kid[0] == 0) { selKey2 = mkBtn (hardLayer, &it, BS::normal, "Free", [this] { keyMenu (selKey2); }); break; }
+    for (auto& it : kItems) if (it.pg == 1 && std::strcmp (it.tag, "span") == 0 && clsIs (it, "chip") && it.id[0] == 0) { chipKey2 = mkChip (hardLayer, &it); break; }
+    static const char* nudge[4] = { "-1 st", "+1 st", "-10 ct", "+10 ct" }; static const double nd[4] = { -1, 1, -0.1, 0.1 };
+    for (int i = 0; i < 4; ++i)
+        if (auto* it = byText (1, "button", nudge[i])) mkBtn (hardLayer, it, BS::normal, nudge[i], [this, i] { proc.setParam ("tailHz", proc.getParam (id::tailHz) * std::pow (2.0, nd[i] / 12.0)); });
+    static const std::vector<String> dtypes { "Drive", "Transistor", "Fuzz", "Hard clip", "Soft clip", "Fold" };
+    for (auto& it : kItems)
+    {
+        if (it.pg != 1) continue; const String tag (it.tag);
+        if (tag == "button" && clsIs (it, "tg") && it.kid[0]) mkParamToggle (hardLayer, &it, U (it.text));
+        else if (tag == "select" && it.kid[0]) { const int idx = specIndex (it.kid); if (idx >= 0) mkParamSelect (hardLayer, &it, idx, dtypes); }
+    }
+    chipRvEnd = [&] () -> Chip* { if (auto* it = byId ("rvEnd")) return mkChip (hardLayer, it); return nullptr; }();
+    if (chipRvEnd) chipRvEnd->setSize (150, chipRvEnd->getHeight());
+    if (auto* it = byId ("cvRoute"))
+    {
+        auto* cv = canvases.add (new Canvas (*this)); cv->setBounds (rect (it)); cv->tip = U (it->tip); hardLayer.addAndMakeVisible (cv); cvRoute = cv;
+        cv->draw = [this] (Graphics& g, int w, int h)
+        {
+            const Params P = proc.snapshot();
+            struct Row { const char* name; const char* key; Colour c; } rows[5] = { { "Click", "T", col::click }, { "Body", "B", col::body }, { "Sub", "S", col::sub }, { "Layers", "L", col::read }, { "Reverse", "R", col::curve2 } };
+            static const char* cols[6] = { "Mixer", "Stage 1", "Stage 2", "Stage 3", "Purr Trio", "Sauce, glue, limit" };
+            const double l = 96, t = 34, cw = (w - l - 10) / 6.0, rh = std::min (54.0, (h - t - 52) / 5.0);
+            for (int i = 0; i < 6; ++i) txt (g, cols[i], (float) (l + cw * i + cw / 2), (float) t - 10.f, col::cap, Justification::centred, 11.f);
+            const bool clean = P[id::tokClean] > 0.5, trio = P[id::drive] > 0 || P[id::trans] > 0 || P[id::fuzz] > 0, rvOn = P[id::rvOn] > 0.5;
+            for (int ri = 0; ri < 5; ++ri)
+            {
+                const auto& r = rows[ri]; const double y = t + ri * rh; const String key (r.key);
+                txt (g, r.name, (float) l - 10.f, (float) (y + rh / 2 + 4), r.c, Justification::right, 12.f, true);
+                for (int ci = 0; ci < 6; ++ci)
+                {
+                    bool act;
+                    if (ci == 0) act = P[specIndex (("m" + String (key == "L" ? "L1" : r.key) + "Mute").toRawUTF8())] <= 0.5 && (key != "R" || rvOn);
+                    else if (ci <= 3) { const String k = "d" + String (ci); act = P[specIndex ((k + "on").toRawUTF8())] > 0.5 && P[specIndex ((k + "m" + key).toRawUTF8())] > 0.5 && ! (key == "T" && clean); }
+                    else if (ci == 4) act = trio && ! (key == "T" && clean);
+                    else act = true;
+                    if (key == "R" && ! rvOn) act = false;
+                    const Rectangle<float> b ((float) (l + cw * ci + 6), (float) (y + 5), (float) (cw - 12), (float) (rh - 10));
+                    if (act) { g.setColour (r.c.withAlpha (0.55f)); g.fillRoundedRectangle (b, 5.f); }
+                    g.setColour (act ? r.c : col::line); g.drawRoundedRectangle (b, 5.f, 1.f);
+                }
+            }
+            const float y2 = (float) (t + 5 * rh + 16);
+            g.setFont (sans (13.f, false, 0.02f)); const Rectangle<float> r1 ((float) l, y2 - 13.f, (float) (w - l - 10), 18.f);
+            g.setColour (col::dim); g.drawText (clean ? "Tok clean is on: the click skips every stage and the Purr Trio and joins after them." : "Tok clean is off: the click goes through every stage that ticks it.", r1, Justification::centredLeft, true);
+            g.setColour (col::cap); g.setFont (sans (12.f, false, 0.02f)); g.drawText ("A part that a stage does not tick passes by untouched. Ticked parts are merged and distorted together by that stage.", r1.translated (0.f, 18.f), Justification::centredLeft, true);
+        };
+    }
+}
+
+void KickEditor::Content::buildMixPage()
+{
+    for (auto& it : kItems)
+    {
+        if (it.pg != 3) continue; const String tag (it.tag);
+        if (tag == "canvas" && it.kid[0])
+        {
+            const int idx = specIndex (it.kid); if (idx < 0) continue; const String k (it.kid);
+            static const char* parts[7] = { "T", "B", "S", "L1", "L2", "L3", "R" }; int part = -1; for (int i = 0; i < 7; ++i) if (k == String ("m") + parts[i] + "Lvl") part = i;
+            const bool master = k == "out";
+            auto* f = new FaderCanvas (*this, idx, part, master ? -24 : -60, master ? 6 : 12, master ? std::vector<int> { 6, 0, -6, -12, -18, -24 } : std::vector<int> { 12, 6, 0, -6, -12, -24, -36, -48, -60 });
+            canvases.add (f); f->setBounds (rect (&it)); f->tip = U (it.tip); mixLayer.addAndMakeVisible (f); faders.push_back (f);
+        }
+        else if (tag == "button" && clsIs (it, "tg") && it.kid[0]) mkParamToggle (mixLayer, &it, U (it.text));
     }
 }
 
@@ -828,7 +1041,7 @@ void KickEditor::Content::buildGlueRender()
     rVelBox.setBounds (1325, 374, 70, 26); rVelBox.setTooltip ("Velocity from 1 to 127. 127 is full level, lower is quieter."); rVelBox.onFocusLost = [this] { rVelBox.setText (String (jlimit (1, 127, rVelBox.getText().getIntValue() > 0 ? rVelBox.getText().getIntValue() : 127)), false); };
     addChildComponent (rVelBox);
     rGenBtn = addBtn (nullptr, BS::normal, "Generate", [this] { genRender(); }); rGenBtn->setBounds (1275, 414, 232, 30); rGenBtn->tip = "Render the kick now at this key and velocity."; rGenBtn->setVisible (false);
-    renderSave = new Btn (*this, BS::normal, "Export .wav"); renderSave->setBounds (1275, 452, 232, 30); renderSave->onClick = [this] { exportRender(); }; renderSave->tip = "Save the rendered kick as a 24-bit mono .wav file."; addChildComponent (renderSave); btns.add (renderSave);
+    renderSave = new Btn (*this, BS::normal, "Export .wav"); renderSave->setBounds (1275, 452, 232, 30); renderSave->onClick = [this] { exportRender(); }; renderSave->tip = "Save the rendered kick as a 24-bit .wav file (stereo when the kick is stereo)."; addChildComponent (renderSave); btns.add (renderSave);
     renderCopy = new Btn (*this, BS::normal, "Copy sound as text"); renderCopy->setBounds (1275, 490, 232, 30); renderCopy->onClick = [this] { doExport(); }; renderCopy->tip = "Copy this sound as text you can paste into another Kick Kitten."; addChildComponent (renderCopy); btns.add (renderCopy);
     for (auto* b : { tabGlue, tabRender }) b->setVisible (true);
     for (auto* k : knobs) { const String id (SPEC[k->idx].id); if (id == "sGlue" || id == "gThr" || id == "gRat" || id == "gAtk" || id == "gRel" || id == "limG") glueGroup.push_back (k); }
@@ -857,18 +1070,18 @@ void KickEditor::Content::paint (Graphics& g)
     for (auto& it : kItems)
     {
         const Rectangle<int> r (it.x, it.y, it.w, it.h); const String tag (it.tag);
-        if (tag == "section") { g.setColour (col::panel); g.fillRoundedRectangle (r.toFloat(), 6.f); g.setColour (col::line); g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 6.f, 1.f); }
+        if (tag == "section" && shown (it)) { g.setColour (col::panel); g.fillRoundedRectangle (r.toFloat(), 6.f); g.setColour (col::line); g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 6.f, 1.f); }
     }
     // layer slots, keyboard panel, preview rig (not sections in the mockup DOM, so listed here)
     { const Rectangle<int> slots[3] = { { 60, 646, 501, 138 }, { 569, 646, 501, 138 }, { 1079, 646, 501, 138 } };
-      for (int i = 0; i < 3; ++i) { g.setColour (col::panel); g.fillRoundedRectangle (slots[i].toFloat(), 6.f); g.setColour (col::line); g.drawRoundedRectangle (slots[i].toFloat().reduced (0.5f), 6.f, 1.f);
+      for (int i = 0; i < 3 && page == 0; ++i) { g.setColour (col::panel); g.fillRoundedRectangle (slots[i].toFloat(), 6.f); g.setColour (col::line); g.drawRoundedRectangle (slots[i].toFloat().reduced (0.5f), 6.f, 1.f);
           g.setColour (col::text); g.setFont (sans (12.f, true, 0.12f)); g.drawText (String ("LAYER ") + (char) ('A' + i), slots[i].getX() + 7, 654, 70, 16, Justification::centredLeft, false); }
       const Rectangle<int> keys (60, 792, 1520, 84), rig (60, 884, 1520, 34);
       g.setColour (col::panel); g.fillRoundedRectangle (keys.toFloat(), 6.f); g.setColour (col::line); g.drawRoundedRectangle (keys.toFloat().reduced (0.5f), 6.f, 1.f);
       g.drawRoundedRectangle (rig.toFloat().reduced (0.5f), 6.f, 1.f);
       g.setColour (col::cap); g.setFont (sans (10.f, false, 0.14f)); g.drawText ("PREVIEW RIG", 71, 894, 90, 14, Justification::centredLeft, false);
       g.setFont (sans (11.f, false, 0.08f)); g.drawText ("BPM", 297, 894, 30, 15, Justification::centredLeft, false); g.drawText ("ZOOM", 1426, 894, 40, 15, Justification::centredLeft, false);
-      g.setColour (col::dim); g.setFont (sans (11.f, false, 0.1f)); g.drawText ("POLARITY", 830, 567, 63, 15, Justification::centredLeft, false); g.drawText ("LEVELS", 912, 556, 47, 15, Justification::centredLeft, false); }
+      if (page == 0) { g.setColour (col::dim); g.setFont (sans (11.f, false, 0.1f)); g.drawText ("POLARITY", 830, 567, 63, 15, Justification::centredLeft, false); g.drawText ("LEVELS", 912, 556, 47, 15, Justification::centredLeft, false); } }
     // header
     if (auto* hd = byId ("hdr"))
     {
@@ -879,12 +1092,19 @@ void KickEditor::Content::paint (Graphics& g)
         Path e1; e1.addPath (Drawable::parseSVGPath ("M12 28 Q22 26 30 36 Q18 37 12 28 Z")); e1.addPath (Drawable::parseSVGPath ("M52 28 Q42 26 34 36 Q46 37 52 28 Z")); e1.addPath (Drawable::parseSVGPath ("M29.5 45 H34.5 L32 49 Z"));
         g.fillPath (e1, AffineTransform::scale (30.f / 64.f).translated ((float) r.getX() + 2, (float) r.getY() + 2));
         g.setColour (col::text); g.setFont (sans (22.f, true, 0.06f)); g.drawText ("KICK KITTEN", r.getX() + 42, r.getY(), 170, r.getHeight(), Justification::centredLeft, false);
-        g.setColour (col::cap); g.setFont (sans (11.f, false, 0.14f)); g.drawText ("STUDIO 87", r.getX() + 190, r.getY() + 4, 100, r.getHeight() - 8, Justification::centredLeft, false);
+        g.setColour (col::cap); g.setFont (sans (11.f, false, 0.14f)); g.drawText ("STUDIO 87", r.getX() + 163, r.getY() + 4, 100, r.getHeight() - 8, Justification::centredLeft, false);
     }
     for (auto& it : kItems)
     {
         const Rectangle<int> r (it.x, it.y, it.w, it.h); const String tag (it.tag), text (it.text);
-        if (tag == "h2")
+        if (! shown (it)) continue;
+        if (tag == "h2" && it.pg > 0)
+        {
+            g.setColour (col::text); g.setFont (sans (13.f, true, 0.14f)); g.drawText (text, r.withHeight (18), Justification::centredLeft, false);
+            const String hint = U (it.tip);
+            if (hint.isNotEmpty()) { const float tw = GlyphArrangement::getStringWidth (sans (13.f, true, 0.14f), text); g.setColour (col::cap); g.setFont (sans (12.f, false, 0.06f)); g.drawText (hint, r.getX() + (int) tw + 8, r.getY(), r.getWidth() - (int) tw - 60, 18, Justification::centredLeft, false); }
+        }
+        else if (tag == "h2")
         {
             String title = text, hint;
             if (text.startsWith ("PITCH")) title = "PITCH ENVELOPE"; else if (text.startsWith ("SPECTRUM")) title = "SPECTRUM"; else if (text.startsWith ("WAVEFORM")) title = "WAVEFORM & LAYERS";
@@ -904,13 +1124,22 @@ void KickEditor::Content::paint (Graphics& g)
         }
         else if (tag == "i")
         {
-            if (renderTab == 1 && (text == "GLUE" || text == "TIMING" || text == "LIMITER")) continue;
+            if (it.pg == 0 && renderTab == 1 && (text == "GLUE" || text == "TIMING" || text == "LIMITER")) continue;
             g.setColour (col::dim); g.setFont (sans (11.f, false, 0.1f)); g.drawText (text, r.expanded (4, 0), Justification::centredLeft, false);
         }
-        else if (tag == "div" && clsIs (it, "kl") && (text == "KEY" || text == "BASS ROOT"))
+        else if (tag == "div" && clsIs (it, "kl") && ((it.pg == 0 && (text == "KEY" || text == "BASS ROOT")) || (it.pg > 0 && (text == "KEY" || text == "NUDGE TAIL" || text == "TOK CLEAN" || text == "TYPE"))))
         { g.setColour (col::dim); g.setFont (sans (11.f, false, 0.1f)); g.drawText (text, r.expanded (6, 0), Justification::centred, false); }
+        else if (tag == "span" && clsIs (it, "lbl") && it.pg > 0)
+        { g.setColour (col::dim); g.setFont (sans (11.f, false, 0.1f)); g.drawText (text, r.expanded (4, 0), Justification::centredLeft, false); }
+        else if (tag == "div" && clsIs (it, "src") && it.pg == 3)
+        {
+            const String idn (it.id); String s = U (it.text); const Params P = proc.snapshot();
+            if (idn.startsWith ("mxsL")) { const int l = idn.getTrailingIntValue() - 1, v = proc.getSrc (l); s = v == 7 ? (proc.ownName (l).isNotEmpty() ? "Your sample" : "No sample") : srcName (v); }
+            else if (idn == "mxsR") s = P[id::rvOn] > 0.5 ? "on" : "off, switch it on in Hardstyle";
+            g.setColour (col::cap); g.setFont (sans (11.f, false, 0.04f)); g.drawText (s, r, Justification::centredLeft, true);
+        }
     }
-    if (renderTab == 1)
+    if (renderTab == 1 && page == 0)
     {
         g.setColour (col::text); g.setFont (sans (13.f, true, 0.14f)); g.drawText ("RENDER", 1284, 100, 90, 18, Justification::centredLeft, false);
         g.setColour (col::cap); g.setFont (sans (12.f, false, 0.03f)); g.drawText ("The whole kick, ready to save", 1352, 100, 156, 18, Justification::centredLeft, false);
@@ -919,13 +1148,15 @@ void KickEditor::Content::paint (Graphics& g)
     }
 }
 
-namespace { String wavNameFor (const String& preset, double hz); bool writeWav (const File& f, const std::vector<float>& pcm, double sr); }
+namespace { String wavNameFor (const String& preset, double hz); bool writeWav (const File& f, const std::vector<float>& pcm, double sr, const std::vector<float>* right = nullptr); }
 void KickEditor::Content::genRender()
 {
     Params P = proc.snapshot(); Params q = P; double hz = P[id::tailHz];
     if (rendKey >= 0) { const double f = 440.0 * std::pow (2.0, (rendKey - 69) / 12.0), ratio = f / P[id::tailHz]; q[id::tailHz] = f; q[id::startHz] = P[id::startHz] * ratio; for (auto& d : q.env) d.hz *= ratio; hz = f; }
-    rendBuf = proc.renderOffline (q, rendSr); rendHz = hz;
-    const float vel = (float) jlimit (1, 127, rVelBox.getText().getIntValue() > 0 ? rVelBox.getText().getIntValue() : 127) / 127.f; for (auto& v : rendBuf) v *= vel;
+    { auto st = proc.renderOfflineStereo (q, rendSr); rendBuf = st.mid(); rendL = std::move (st.l); rendR = std::move (st.r); }
+    rendHz = hz;
+    const float vel = (float) jlimit (1, 127, rVelBox.getText().getIntValue() > 0 ? rVelBox.getText().getIntValue() : 127) / 127.f;
+    for (auto& v : rendBuf) v *= vel; for (auto& v : rendL) v *= vel; for (auto& v : rendR) v *= vel;
     rendGen = proc.paramGen(); updateRenderChips(); if (cvRender) cvRender->repaint();
 }
 void KickEditor::Content::updateRenderChips()
@@ -937,15 +1168,15 @@ void KickEditor::Content::updateRenderChips()
 }
 void KickEditor::Content::exportRender()
 {
-    if (rendBuf.empty()) genRender(); auto keep = std::make_shared<std::vector<float>> (rendBuf); const double sr2 = rendSr;
+    if (rendBuf.empty()) genRender(); auto keep = std::make_shared<std::vector<float>> (rendL); auto keepR = std::make_shared<std::vector<float>> (rendR); const double sr2 = rendSr;
     chooserHolder = std::make_unique<FileChooser> ("Save the kick as a .wav", File::getSpecialLocation (File::userMusicDirectory).getChildFile (wavNameFor (proc.presetName, rendHz)), "*.wav");
-    chooserHolder->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting, [keep, sr2] (const FileChooser& fc)
-    { auto f = fc.getResult(); if (f == File()) return; if (! f.hasFileExtension ("wav")) f = f.withFileExtension ("wav"); if (! writeWav (f, *keep, sr2)) AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Export", "Could not write that file."); });
+    chooserHolder->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting, [keep, keepR, sr2] (const FileChooser& fc)
+    { auto f = fc.getResult(); if (f == File()) return; if (! f.hasFileExtension ("wav")) f = f.withFileExtension ("wav"); if (! writeWav (f, *keep, sr2, keepR->empty() ? nullptr : keepR.get())) AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Export", "Could not write that file."); });
 }
 void KickEditor::Content::dragRenderOut()
 {
     auto f = File::getSpecialLocation (File::tempDirectory).getChildFile ("Kick Kitten").getChildFile (wavNameFor (proc.presetName, rendHz));
-    f.getParentDirectory().createDirectory(); if (writeWav (f, rendBuf, rendSr)) DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this, [this] { dragStarted = false; });
+    f.getParentDirectory().createDirectory(); if (writeWav (f, rendL, rendSr, rendR.empty() ? nullptr : &rendR)) DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this, [this] { dragStarted = false; });
 }
 
 void KickEditor::Content::timerCallback()
@@ -953,6 +1184,7 @@ void KickEditor::Content::timerCallback()
     auto np = proc.published();
     if (np && (np != pub)) { pub = np; if (np->gen != lastGen) { lastGen = np->gen; refreshUi(); for (auto* c : canvases) c->repaint(); } }
     for (auto* k : knobs) k->tick();
+    tickPages();
     // meter: fast attack, smooth fall; peak hold
     const float pk = proc.meterL.exchange (0.f); const float db = pk > 1e-5f ? 20.f * std::log10 (pk) : -99.f;
     lvl = db > lvl ? db : jmax (db, lvl - 1.8f);
@@ -999,6 +1231,11 @@ void KickEditor::Content::refreshUi()
     for (int l = 0; l < 3; ++l) if (pickBtn[l])
     { const int s = proc.getSrc (l); pickBtn[l]->text = s == 7 ? "Sample: " + proc.ownName (l) : srcName (s); plBtn[l]->on = proc.getLayerPol (l) < 0; }
     if (envResetBtn) envResetBtn->setVisible (proc.getEnv().size() >= 2);
+    if (chipRvEnd) { chipRvEnd->text = P[id::rvOn] > 0.5 ? "ends at " + num (P[id::rvStart] + P[id::rvLen], 0) + " ms" : String ("off"); }
+    if (chipKey2) { chipKey2->text = nn.name + " " + (cr >= 0 ? "+" : "") + String (cr) + " ct"; }
+    if (selKey2) { String key = "Free"; for (int mi = 23; mi <= 39; ++mi) if (std::abs (440.0 * std::pow (2.0, (mi - 69) / 12.0) - P[id::tailHz]) < 0.05) key = String (kNoteNames[mi % 12]) + String (mi / 12 - 1); selKey2->text = key + String::fromUTF8 (" \xe2\x96\xbe"); }
+    for (int i = 0; i < 5; ++i) if (styBtn[i]) styBtn[i]->on = (int) std::lround (P[specIndex ("style")]) == i + 1;
+    tickPages();
     for (auto* c : glueGroup) c->setVisible (renderTab == 0);
     if (renderSave) { for (auto* c : std::initializer_list<Component*> { renderSave, renderCopy, cvRender, chipRInfo, rKeyBtn, &rVelBox, rGenBtn }) c->setVisible (renderTab == 1); updateRenderChips(); }
     if (tabGlue) { tabGlue->on = renderTab == 0; tabRender->on = renderTab == 1; }
@@ -1099,7 +1336,8 @@ void KickEditor::Content::showGuide()
         "Pitch envelope: drag the dots; drag the line to bend it; double click empty space adds a dot, double click a dot removes it.\n\n"
         "Keyboard: A W S E D F T G Y H U J K O L P ; ' play notes, Z and X move the octave, Space hits the kick, left and right arrows change preset.\n\n"
         "Pitched keys retune the whole kick to the note. Same keeps the kick as you set it.\n\n"
-        "Drag the waveform into your DAW to drop the kick as a .wav, or use Export .wav.");
+        "Drag the waveform into your DAW to drop the kick as a .wav, or use Export .wav.\n\n"
+        "Pages: Kick (the sound), Hardstyle (styles, three distortion stages that you aim at click, body, sub, layers or reverse tail, a clean tok, tune and a reversed tail) and Mixer (level, pan, width, mute, solo, polarity, timing and filters for every part).");
 }
 void KickEditor::Content::showSettings()
 {
@@ -1128,11 +1366,13 @@ String wavNameFor (const String& preset, double hz)
     String n = preset.retainCharacters ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 #-").trim().replaceCharacter (' ', '_'); if (n.isEmpty()) n = "Kick";
     return "KickKitten_" + n + "_" + hz2note (hz).name.replace ("#", "s") + ".wav";
 }
-bool writeWav (const File& f, const std::vector<float>& pcm, double sr)
+bool writeWav (const File& f, const std::vector<float>& pcm, double sr, const std::vector<float>* right)
 {
     f.deleteFile(); std::unique_ptr<FileOutputStream> os (f.createOutputStream()); if (! os) return false;
-    WavAudioFormat wav; std::unique_ptr<AudioFormatWriter> w (wav.createWriterFor (os.get(), sr, 1, 24, {}, 0)); if (! w) return false; os.release();
-    AudioBuffer<float> b (1, (int) pcm.size()); b.copyFrom (0, 0, pcm.data(), (int) pcm.size()); return w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+    const int nch = right && right->size() == pcm.size() ? 2 : 1;
+    WavAudioFormat wav; std::unique_ptr<AudioFormatWriter> w (wav.createWriterFor (os.get(), sr, (unsigned) nch, 24, {}, 0)); if (! w) return false; os.release();
+    AudioBuffer<float> b (nch, (int) pcm.size()); b.copyFrom (0, 0, pcm.data(), (int) pcm.size()); if (nch == 2) b.copyFrom (1, 0, right->data(), (int) right->size());
+    return w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
 }
 }
 void KickEditor::Content::exportWav()
@@ -1140,13 +1380,13 @@ void KickEditor::Content::exportWav()
     if (! pub || ! pub->base) return; auto keep = pub;
     chooserHolder = std::make_unique<FileChooser> ("Save the kick as a .wav", File::getSpecialLocation (File::userMusicDirectory).getChildFile (wavNameFor (proc.presetName, proc.getParam (id::tailHz))), "*.wav");
     chooserHolder->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting, [this, keep] (const FileChooser& fc)
-    { auto f = fc.getResult(); if (f == File()) return; if (! f.hasFileExtension ("wav")) f = f.withFileExtension ("wav"); if (! writeWav (f, keep->base->pcm, keep->base->sr)) AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Export", "Could not write that file."); });
+    { auto f = fc.getResult(); if (f == File()) return; if (! f.hasFileExtension ("wav")) f = f.withFileExtension ("wav"); if (! writeWav (f, keep->base->pcmL, keep->base->sr, keep->base->pcmR.empty() ? nullptr : &keep->base->pcmR)) AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Export", "Could not write that file."); });
 }
 void KickEditor::Content::dragWavOut()
 {
     if (! pub || ! pub->base) return;
     auto f = File::getSpecialLocation (File::tempDirectory).getChildFile ("Kick Kitten").getChildFile (wavNameFor (proc.presetName, proc.getParam (id::tailHz)));
-    f.getParentDirectory().createDirectory(); if (writeWav (f, pub->base->pcm, pub->base->sr)) DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this, [this] { dragStarted = false; });
+    f.getParentDirectory().createDirectory(); if (writeWav (f, pub->base->pcmL, pub->base->sr, pub->base->pcmR.empty() ? nullptr : &pub->base->pcmR)) DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this, [this] { dragStarted = false; });
 }
 void KickEditor::Content::runMatch()
 {
@@ -1232,9 +1472,10 @@ KickEditor::KickEditor (KickProcessor& p) : AudioProcessorEditor (p), proc (p)
     setSize (w, (int) std::lround (w * (double) kH / kW));
     content->grabKeyboardFocus();
 }
-void KickEditor::showForTest (bool renderTab, const File& reference)
+void KickEditor::showForTest (bool renderTab, const File& reference, int page)
 {
     if (reference.existsAsFile()) content->loadReference (reference);
+    if (page != 0) content->setPage (page);
     if (renderTab) { content->renderTab = 1; content->genRender(); content->refreshUi(); }
 }
 KickEditor::~KickEditor() { content.reset(); }

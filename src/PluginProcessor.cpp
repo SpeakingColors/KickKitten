@@ -2,6 +2,7 @@
 #include "PluginEditor.h"
 #include <BinaryData.h>
 #include "engine/FactoryData.inc"
+#include "engine/StyleData.inc"
 
 using namespace kk;
 
@@ -135,6 +136,13 @@ std::vector<float> KickProcessor::renderOffline (const Params& p, double& rate)
     auto lookup = [&] (int layer, int s) -> const Sample* { return s == 7 ? ownCopy[layer].get() : bank.get (s); };
     rate = sr.load(); return renderKick (p, rate, lookup, nullptr, kFinalOversample);
 }
+StereoKick KickProcessor::renderOfflineStereo (const Params& p, double& rate)
+{
+    std::shared_ptr<kk::Sample> ownCopy[3];
+    { const juce::ScopedLock sl (stateLock); for (int i = 0; i < 3; ++i) ownCopy[i] = own[i]; }
+    auto lookup = [&] (int layer, int s) -> const Sample* { return s == 7 ? ownCopy[layer].get() : bank.get (s); };
+    rate = sr.load(); return renderKickStereo (p, rate, lookup, nullptr, kFinalOversample);
+}
 
 Params KickProcessor::matchTo (const RefInfo& ref, const std::function<void(int)>& progress, const std::atomic<bool>* stop)
 {
@@ -152,7 +160,9 @@ std::shared_ptr<const KickResult> KickProcessor::renderBase (const Params& p, do
     { const juce::ScopedLock sl (stateLock); for (int i = 0; i < 3; ++i) ownCopy[i] = own[i]; }
     auto lookup = [&] (int layer, int s) -> const Sample* { return s == 7 ? ownCopy[layer].get() : bank.get (s); };
     auto r = std::make_shared<KickResult>();
-    r->sr = rate; r->pcm = renderKick (p, rate, lookup, &r->glue, kFinalOversample);
+    r->sr = rate;
+    { auto st = renderKickStereo (p, rate, lookup, &r->glue, kFinalOversample, &r->peaks);
+      r->pcm = st.mid(); r->pcmL = std::move (st.l); r->pcmR = std::move (st.r); }
     r->tailRef = p[id::tailHz];
     r->tp = truePeak (r->pcm); r->lufs = lufs400 (r->pcm, rate);
     { const size_t n = std::min (r->pcm.size(), (size_t) std::floor (0.12 * rate)); double s = 0; for (size_t i = 0; i < n; ++i) s += (double) r->pcm[i] * r->pcm[i]; r->rms = 10 * std::log10 (s / (double) std::max<size_t> (1, n) + 1e-12); }
@@ -178,10 +188,10 @@ void KickProcessor::syncEnvFromKnobs()
         if (now[1] != lastSync[1]) env[n - 1].hz = now[1];
         if (now[2] != lastSync[2] && lastSync[2] > 0)
         {
-            double r = now[2] / lastSync[2]; if (env[n - 1].ms * r > 100) r = 100 / env[n - 1].ms;
+            double r = now[2] / lastSync[2]; if (env[n - 1].ms * r > 1400) r = 1400 / env[n - 1].ms;
             double gap = 1e9; for (size_t i = 1; i < n; ++i) gap = std::min (gap, env[i].ms - env[i - 1].ms);
             if (gap * r < 1) r = 1 / gap;
-            for (size_t i = 1; i < n; ++i) env[i].ms = std::min (100.0, env[i].ms * r);
+            for (size_t i = 1; i < n; ++i) env[i].ms = std::min (1400.0, env[i].ms * r);
         }
         if (now[3] != lastSync[3] && lastSync[3] > 0) { const double d = std::log2 (now[3] / lastSync[3]) / 2; for (size_t i = 0; i + 1 < n; ++i) env[i].bend = juce::jlimit (-1.0, 1.0, env[i].bend + d); }
     }
@@ -227,7 +237,7 @@ void KickProcessor::run()
             std::shared_ptr<kk::Sample> ownCopy[3];
             { const juce::ScopedLock sl (stateLock); for (int i = 0; i < 3; ++i) ownCopy[i] = own[i]; }
             auto lookup = [&] (int layer, int s) -> const Sample* { return s == 7 ? ownCopy[layer].get() : bank.get (s); };
-            auto v = std::make_shared<std::vector<float>> (renderKick (q, sr.load(), lookup, nullptr, kFinalOversample));
+            auto v = std::make_shared<StereoBuf>(); { auto st = renderKickStereo (q, sr.load(), lookup, nullptr, kFinalOversample); v->l = std::move (st.l); v->r = std::move (st.r); }
             if (gen.load() != done) continue;
             auto np = std::make_shared<Published> (*pub); np->notes[(size_t) want] = v;
             { juce::SpinLock::ScopedLockType l (pubLock); current = np; }
@@ -243,13 +253,13 @@ void KickProcessor::run()
 //==============================================================================
 void KickProcessor::startVoice (int midi, bool)
 {
-    if (! audioPub || ! audioPub->base || audioPub->base->pcm.empty()) return;
+    if (! audioPub || ! audioPub->base || audioPub->base->pcmL.empty()) return;
     if (voice.on) { old = voice; old.fade = 1.f; old.fadeStep = (float) (1.0 / (0.001 * sr.load())); }
     voice = {}; voice.pub = audioPub; voice.on = true; voice.pos = 0; voice.rate = 1;
-    voice.buf = &audioPub->base->pcm;
+    voice.buf = &audioPub->base->pcmL; voice.bufR = audioPub->base->pcmR.empty() ? nullptr : &audioPub->base->pcmR;
     if (midi >= 0 && keyMode.load() == 1)
     {
-        if (audioPub->notes[(size_t) midi]) voice.buf = audioPub->notes[(size_t) midi].get();
+        if (audioPub->notes[(size_t) midi]) { voice.buf = &audioPub->notes[(size_t) midi]->l; voice.bufR = audioPub->notes[(size_t) midi]->r.empty() ? nullptr : &audioPub->notes[(size_t) midi]->r; }
         else { voice.rate = 440.0 * std::pow (2.0, (midi - 69) / 12.0) / audioPub->base->tailRef; noteWanted = midi; wake.signal(); }
     }
     lastNote = midi; flash = 1;
@@ -285,17 +295,19 @@ void KickProcessor::processBlock (juce::AudioBuffer<float>& buf, juce::MidiBuffe
             }
             loopPhase += 1.0;
         }
-        float s = 0;
-        auto pull = [&] (Voice& v, float gain)
+        float s = 0, sl = 0, sr2 = 0;
+        auto pull = [&] (Voice& v, float g)
         {
-            if (! v.on || ! v.buf) return 0.f;
+            if (! v.on || ! v.buf) return;
             const auto& b = *v.buf; const long ii = (long) v.pos;
-            if (ii >= (long) b.size() - 1) { v.on = false; return 0.f; }
+            if (ii >= (long) b.size() - 1) { v.on = false; return; }
             const float fr = (float) (v.pos - (double) ii), x = b[(size_t) ii] * (1.f - fr) + b[(size_t) ii + 1] * fr;
-            v.pos += v.rate; (void) gain; return x;
+            float y = x;
+            if (v.bufR && (size_t) ii + 1 < v.bufR->size()) { const auto& r = *v.bufR; y = r[(size_t) ii] * (1.f - fr) + r[(size_t) ii + 1] * fr; }
+            sl += x * g; sr2 += y * g; v.pos += v.rate;
         };
-        s += pull (voice, 1.f);
-        if (old.on) { s += pull (old, old.fade) * old.fade; old.fade -= old.fadeStep; if (old.fade <= 0) { old.on = false; old.pub.reset(); } }
+        pull (voice, 1.f);
+        if (old.on) { pull (old, old.fade); old.fade -= old.fadeStep; if (old.fade <= 0) { old.on = false; old.pub.reset(); } }
         if (bassRemain > 0)
         {
             bassPh += bassFreq / rate; if (bassPh >= 1) bassPh -= 1;
@@ -304,8 +316,10 @@ void KickProcessor::processBlock (juce::AudioBuffer<float>& buf, juce::MidiBuffe
             const double env = std::min (1.0, (double) (stepLen * 0.85 - bassRemain) / (0.004 * rate)) * std::min (1.0, bassRemain / (0.012 * rate));
             s += (float) (lp2 * 0.16 * 1.6 * env); --bassRemain;
         }
-        for (int c = 0; c < nch; ++c) buf.getWritePointer (c)[i] = s;
-        peak = juce::jmax (peak, std::abs (s));
+        sl += s; sr2 += s;
+        if (nch >= 2) { buf.getWritePointer (0)[i] = sl; buf.getWritePointer (1)[i] = sr2; for (int c = 2; c < nch; ++c) buf.getWritePointer (c)[i] = 0.5f * (sl + sr2); }
+        else if (nch == 1) buf.getWritePointer (0)[i] = 0.5f * (sl + sr2);
+        peak = juce::jmax (peak, std::abs (sl), std::abs (sr2));
     }
     if (! voice.on && voice.pub) voice.pub.reset();
     meterL = peak; if (peak > meterPeak.load()) meterPeak = peak;
@@ -321,7 +335,7 @@ juce::File KickProcessor::presetDir() const
 juce::ValueTree KickProcessor::currentTree()
 {
     auto t = apvts.copyState();
-    t.setProperty ("kkver", 1, nullptr);
+    t.setProperty ("kkver", 2, nullptr);
     { const juce::ScopedLock sl (stateLock);
       for (int i = 0; i < 3; ++i)
       {
@@ -395,6 +409,21 @@ void KickProcessor::loadFactory (int index)
     t.setProperty ("keyMode", km, nullptr); t.setProperty ("baseMidi", bm, nullptr); t.setProperty ("bassRoot", br, nullptr);
     loadStateTree (t, true);
     presetName = f.name; factoryIndex = index;
+}
+
+void KickProcessor::applyStyle (int index)
+{
+    static const char* kStyles[] = { KK_STYLES };
+    if (index < 1 || index > 5) return;
+    syncHold++;
+    setEnv ({});
+    for (auto& kv : juce::StringArray::fromTokens (kStyles[index - 1], ";", ""))
+        if (auto* p = apvts.getParameter (kv.upToFirstOccurrenceOf ("=", false, false)))
+        { p->beginChangeGesture(); p->setValueNotifyingHost (p->convertTo0to1 ((float) kv.fromFirstOccurrenceOf ("=", false, false).getDoubleValue())); p->endChangeGesture(); }
+    setParam ("style", (double) index);
+    { const juce::ScopedLock sl (stateLock); const int ids[4] = { id::startHz, id::tailHz, id::sweep, id::curve }; for (int i = 0; i < 4; ++i) lastSync[i] = (double) *raw[(size_t) ids[i]]; }
+    syncHold--;
+    presetEdited = true; requestRender();
 }
 
 juce::AudioProcessorEditor* KickProcessor::createEditor() { return new KickEditor (*this); }

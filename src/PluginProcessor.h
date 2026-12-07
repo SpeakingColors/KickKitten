@@ -19,17 +19,20 @@ extern const int kFactoryCount;
 // One finished render of the current sound (immutable once published).
 struct KickResult
 {
-    std::vector<float> pcm;          // the kick at the host sample rate
+    std::vector<float> pcm;          // the kick at the host sample rate, mono sum (mid) for the displays, meters and matcher
+    std::vector<float> pcmL, pcmR;   // the stereo kick as played (pcmR empty when the kick is mono)
+    kk::PartPeaks peaks;             // per mixer part peak, for the mixer meters
     double sr = 44100.0, tailRef = 55.0;
     kk::GlueInfo glue;
     double tp = 0, lufs = -120, rms = -120;
     std::vector<float> mags;         // magnitude spectrum of pcm (16384 point, 8192 bins)
     std::vector<float> body;         // body layer only is not kept; reserved
 };
+struct StereoBuf { std::vector<float> l, r; };   // r empty = mono
 struct Published
 {
     std::shared_ptr<const KickResult> base;
-    std::array<std::shared_ptr<const std::vector<float>>, 128> notes {};
+    std::array<std::shared_ptr<const StereoBuf>, 128> notes {};
     uint64_t gen = 0;
 };
 
@@ -59,7 +62,8 @@ public:
     void setStateInformation (const void*, int) override;
 
     // ---- sound state that is not a host parameter (guarded by stateLock) ----
-    std::vector<float> renderOffline (const kk::Params&, double& rate);   // one finished kick on the calling thread (Render tab)
+    std::vector<float> renderOffline (const kk::Params&, double& rate);   // one finished kick on the calling thread (Render tab), mono sum
+    kk::StereoKick renderOfflineStereo (const kk::Params&, double& rate); // same, both channels
     uint64_t paramGen() const { return gen.load(); }
     kk::Params matchTo (const kk::RefInfo&, const std::function<void(int)>&, const std::atomic<bool>*);   // reference match on a copy of the current settings
     kk::Params snapshot() const;                 // all values as the engine wants them
@@ -75,6 +79,8 @@ public:
 
     // ---- presets ----
     void loadFactory (int index);
+    void applyStyle (int index);               // Hardstyle page: a style (1 to 5) sets its starting values
+
     void loadStateTree (const juce::ValueTree& t, bool keepName);
     juce::ValueTree currentTree();
     juce::File presetDir() const;
@@ -124,7 +130,7 @@ private:
     std::atomic<int> noteWanted { -1 };
 
     // audio-thread voice
-    struct Voice { std::shared_ptr<const Published> pub; const std::vector<float>* buf = nullptr; double pos = 0, rate = 1; float fade = 1, fadeStep = 0; bool on = false; };
+    struct Voice { std::shared_ptr<const Published> pub; const std::vector<float>* buf = nullptr; const std::vector<float>* bufR = nullptr; double pos = 0, rate = 1; float fade = 1, fadeStep = 0; bool on = false; };
     Voice voice, old; std::shared_ptr<const Published> audioPub;
     double loopPhase = 0; int stepN = 0; double bassPh = 0, lp1 = 0, lp2 = 0; double bassFreq = 55; int bassRemain = 0;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (KickProcessor)

@@ -1,5 +1,5 @@
 # Intro
-Kick Kitten makes trance kicks. Three layers (click, body, sub) follow one pitch envelope; a colour stage (Purr Trio), a Sauce stage, glue, tone and a limiter finish the sound. It is a VST3 instrument and a standalone app. Play a note and you get the kick; the kick is rendered in the background, so turning a knob updates the sound within a moment.
+Kick Kitten makes trance, hardstyle and hardcore kicks. Three parts (click, body, sub) follow one pitch envelope, with three sample layers and an optional reversed tail on top. There are three pages: Kick (the sound), Hardstyle (styles, three distortion stages, clean tok, tune, reversed tail) and Mixer (one strip per part). A colour stage (Purr Trio), a Sauce stage, glue, tone and a limiter finish the sound. It is a VST3 instrument and a standalone app. Play a note and you get the kick; the kick is rendered in the background, so turning a knob updates the sound within a moment.
 
 Kick Kitten is free and open source (AGPL-3.0-or-later). It has no telemetry, makes no network calls and collects nothing.
 
@@ -13,11 +13,16 @@ This is a test build. The sound engine was checked by numbers against the mockup
 - In your DAW, play any MIDI note. Same plays the same kick on every key; Pitched re-renders the kick for each note.
 - Load a kick you like with Reference  to see its spectrum in amber, then press Match to move Decay, Shape, Hold, Swell, Tone EQ, Thump, Punch, Crack and the click settings toward it. Start from the sound you have; load the preset again to undo.
 - The Render tab renders the kick at a chosen key and velocity; save it with Export .wav or drag its waveform into your DAW.
-- Drag the waveform into your DAW to drop the kick as a .wav, or use Export for a 24-bit mono .wav.
+- Drag the waveform into your DAW to drop the kick as a .wav, or use Export for a 24-bit .wav (stereo when you used Pan, Width or Mono on the Mixer page).
+- The pitch drop can be anything from 0 to 1400 ms. The pitch graph widens by itself for long drops; the zoom button next to the graph steps 100, 200, 400, 800 and 1400 ms.
+- Hardstyle page: pick a style (Euphoric, Raw, Hardcore, UK hardcore, Trance) for starting values. The three stages distort in order; the Hits buttons choose which parts a stage hits (for example only the body and sub, or only the click). Tok clean keeps the click out of every stage and the Purr Trio so it joins clean after them. The Routing display shows what goes where.
+- Reverse tail: the end of the body and sub is reversed and swells in before the next kick. Start and Length place it, Level and HP shape it.
+- Mixer page: Level, Pan, Width, Mute, Solo, polarity (the Ø button), Mono, a nudge in ms and high and low-pass for every part, with the peak of each part as a meter in dB. The layers show the name of the sound they hold. The master strip has the output level and the Ceiling.
 
 # Recommendations
 - Tune Tail to your track's root note first, then adjust Start and Sweep. About 25 to 35 ms of Sweep is tight.
 - Use the click to keep the kick audible inside a wall of supersaws; raise it a little rather than raising the whole kick.
+- Raw and hardcore kicks: start with the style buttons, then change one stage at a time. The styles are starting values from tutorials; UK hardcore is a rough guess. Tune by ear.
 - Check the 16th readout in Output and timing: it shows how long the tail runs against one 16th at your BPM.
 - Watch the meter. Ceiling sets the true-peak limit of the finished kick.
 - Save your own presets with Save; they are plain files you can copy and share.

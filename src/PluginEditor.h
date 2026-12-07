@@ -1,7 +1,7 @@
 #pragma once
 #include "PluginProcessor.h"
 
-// The Kick Kitten window. Layout, colours and wording follow docs/mockups/KickKitten-v1.html (generated table in
+// The Kick Kitten window. Layout, colours and wording follow docs/mockup/index.html (generated table in
 // ui/LayoutTable.inc). It is drawn in a fixed 1640 x 946 space and scaled to the window size, aspect ratio locked.
 class KickEditor : public juce::AudioProcessorEditor, public juce::DragAndDropContainer, private juce::Timer
 {
@@ -14,7 +14,7 @@ public:
     void resetTo100();
     void zoomBy (float f);
     int zoomPercent() const;
-    void showForTest (bool renderTab, const juce::File& reference);   // snapshot tool: open the Render tab and/or load a reference
+    void showForTest (bool renderTab, const juce::File& reference, int page = 0);   // snapshot tool: open the Render tab and/or load a reference
 private:
     void timerCallback() override;
     KickProcessor& proc;

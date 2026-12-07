@@ -69,9 +69,9 @@
    "text": "Pitch envelope graph",
    "r": [
     69,
-    78.6,
+    78.5,
     582,
-    150.4
+    150.5
    ],
    "letter": "A"
   },
@@ -91,9 +91,9 @@
    "text": "Output level meter in dB",
    "r": [
     1529,
-    96.8,
+    97.8,
     46,
-    534.2
+    533.2
    ],
    "letter": "C"
   },
@@ -104,7 +104,7 @@
     1275,
     309,
     232,
-    268
+    267
    ],
    "letter": "D"
   },
@@ -113,9 +113,9 @@
    "text": "Kick waveform with time ruler. Drag it into your DAW to drop the kick as a .wav file.",
    "r": [
     69,
-    376.6,
+    376.5,
     582,
-    150.4
+    150.5
    ],
    "letter": "E"
   },
@@ -126,7 +126,7 @@
     677,
     376.5,
     312,
-    107.5
+    105.5
    ],
    "letter": "F"
   },

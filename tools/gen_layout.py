@@ -9,7 +9,7 @@ with open('src/ui/LayoutTable.inc','w') as f:
     f.write('static const LItem kItems[] = {\n')
     for i in d['items']:
         r=[int(round(x)) for x in i['r']]
-        f.write('{%s,%s,%s,%s,%s,%s,%d,%d,%d,%d},\n'%(q(i['tag']),q(i['cls']),q(i['id']),q(i['kid']),q(i['text']),q(i['tip']),*r))
+        f.write('{%s,%s,%s,%s,%s,%s,%d,%d,%d,%d,%d},\n'%(q(i['tag']),q(i['cls']),q(i['id']),q(i['kid']),q(i['text']),q(i['tip']),*r,i.get('pg',0)))
     f.write('};\n')
     f.write('static const char* kCss[][2] = {\n'+''.join('{%s,%s},\n'%(q(k),q(v)) for k,v in d['css'].items())+'};\n')
 print(len(d['items']))

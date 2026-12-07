@@ -14,6 +14,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether, Image as RLImage, PageBreak, CondPageBreak
 
 _, _mock, txt_path, shot_path, out = sys.argv[:5]
+shot_dir = os.path.dirname(os.path.abspath(shot_path))
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 spec = json.load(open(os.path.join(root, "assets/spec.json")))
 lay = json.load(open(os.path.join(root, "assets/layout.json")))
@@ -21,6 +22,7 @@ presets = json.load(open(os.path.join(root, "assets/presets.json")))
 byid = {s["id"]: s for s in spec}
 name = "Kick Kitten"
 
+PAGE_NAMES = {1: "Hardstyle page", 3: "Mixer page"}
 GROUPS = [
  ("Pitch envelope", ["tailHz", "startHz", "sweep", "curve", "swell"]),
  ("Click", ["clickLvl", "clickFreq", "clickLen"]),
@@ -34,7 +36,7 @@ GROUPS = [
 LAYER_LBL = {"lvl": "Level", "pitch": "Pitch", "start": "Start", "len": "Length", "delay": "Delay", "hp": "High-pass", "lp": "Low-pass"}
 
 # number every control in on-screen order (top to bottom, left to right) that exists in the spec
-items = [it for it in lay["items"] if it.get("kid") in byid]
+items = [it for it in lay["items"] if it.get("kid") in byid and it.get("pg", 0) == 0]
 items.sort(key=lambda it: (round(it["r"][1] / 40), it["r"][0]))
 num = {}
 for it in items:
@@ -101,7 +103,7 @@ story.append(Paragraph("Pink numbers match the control tables on the next pages.
 story.append(Spacer(1, 4))
 iw = 170 * mm
 story.append(RLImage(buf, width=iw, height=iw * H / W))
-story.append(Paragraph("Signal flow: pitch envelope drives body and sub; plus click; three layers; Purr Trio colour; Sauce; glue; tone EQ; limiter; clip and ceiling; output.", SM))
+story.append(Paragraph("Signal flow: pitch envelope drives body and sub; plus click; three layers and the reversed tail; each part goes through the Mixer page strip (level, pan, width, filters); the three distortion stages take the parts you tick; Purr Trio colour; Sauce; glue; tone EQ; limiter; clip and ceiling; output.", SM))
 def ctl_rows(ids, layer_prefix=False):
     rows = []
     for i in ids:
@@ -150,9 +152,49 @@ else:
     for title, ids in GROUPS:
         rows = ctl_rows(ids, False)
         if rows: story.append(KeepTogether([Paragraph(esc(title), PH), ctl_table(rows)]))
+def badge_shot(pg, shot_file):
+    """The editor picture of a page with pink badges on the controls of that page (the first strip only on the Mixer, the rest repeat it)."""
+    img = Image.open(shot_file).convert("RGB"); w0, h0 = img.size; kk = w0 / lay["W"]; d = ImageDraw.Draw(img)
+    its = [it for it in lay["items"] if it.get("pg", 0) == pg and it.get("kid") in byid]
+    if pg == 3: its = [it for it in its if it["kid"].startswith("mT") or it["kid"] == "out" or it["kid"] == "ceil"]
+    its.sort(key=lambda it: (round(it["r"][1] / 40), it["r"][0])); nums = {}
+    for it in its: nums.setdefault(it["kid"], len(nums) + 1)
+    for it in its:
+        if it["kid"] not in nums: continue
+        x, y, w, h = [v * kk for v in it["r"]]; cx, cy = x + 8, y + 6
+        d.ellipse([cx - 10, cy - 10, cx + 10, cy + 10], fill=(255, 123, 177), outline=(22, 22, 56)); s = str(nums[it["kid"]]); tw = d.textlength(s, font=f); d.text((cx - tw / 2, cy - 8), s, fill=(22, 22, 56), font=f)
+    return img, kk, nums, {it["kid"]: it["r"] for it in its}
+def page_story(pg, shot_file, intro, label_fix=None):
+    if not os.path.exists(shot_file): return []
+    img, kk, nums, prect = badge_shot(pg, shot_file); b2 = io.BytesIO(); img.save(b2, "PNG"); b2.seek(0)
+    out_s = [PageBreak(), Paragraph(PAGE_NAMES[pg], H1), Paragraph(intro, SM), Spacer(1, 4), RLImage(b2, width=170 * mm, height=170 * mm * img.size[1] / img.size[0]), Spacer(1, 6)]
+    panels = [it for it in lay["items"] if it.get("pg", 0) == pg and it["tag"] == "section"]
+    used = set(); shown_any = False
+    for pn in sorted(panels, key=lambda it: (round(it["r"][1] / 40), it["r"][0])):
+        h2 = [it for it in lay["items"] if it.get("pg", 0) == pg and it["tag"] == "h2" and pn["r"][0] <= it["r"][0] <= pn["r"][0] + pn["r"][2] and pn["r"][1] <= it["r"][1] <= pn["r"][1] + 10]
+        title = h2[0]["text"].title() if h2 else pn["id"]
+        ids = []
+        for kid, r in prect.items():
+            if kid in used or kid not in nums: continue
+            cx, cy = r[0] + r[2] / 2, r[1] + r[3] / 2
+            if pn["r"][0] <= cx <= pn["r"][0] + pn["r"][2] and pn["r"][1] <= cy <= pn["r"][1] + pn["r"][3]: ids.append(kid)
+        ids.sort(key=lambda kid: nums[kid]); used.update(ids)
+        if not ids: continue
+        rows = []
+        for i in ids:
+            sp = byid[i]; label = sp["label"]
+            MIXL = {"Lvl": "Level", "Pan": "Pan", "Wid": "Width", "Mute": "Mute", "Solo": "Solo", "Pol": "Polarity (Ø)", "Mono": "Mono", "Nud": "Nudge", "Hp": "High-pass", "Lp": "Low-pass"}
+            if pg == 3 and i.startswith("mT"): label = "Click strip " + MIXL.get(i[2:], i[2:])
+            if pg == 1 and i[:1] == "d" and i[1:2] in "123": label = "Stage %s %s" % (i[1], label)
+            rows.append([Paragraph(str(nums[i]), CELLB), Paragraph(esc(label), CELLB), Paragraph(esc(rng(sp)), CELL), Paragraph(esc(sp.get("tip", "")), CELL)])
+        out_s += [KeepTogether([Paragraph(esc(title), PH), ctl_table(rows)])]
+    return out_s
+story += page_story(1, os.path.join(shot_dir, "manual-shot-hardstyle.png"), "Styles, three distortion stages, a clean tok, tune and a reversed tail. Stage 1 to 3 have the same controls; the Hits buttons choose which parts a stage distorts. Pink numbers match the tables below.")
+story += page_story(3, os.path.join(shot_dir, "manual-shot-mixer.png"), "One strip per part of the kick, plus the master. Every strip has the same controls; only the Click strip is numbered. Meters show the peak of the rendered kick in dB.")
 story.append(CondPageBreak(70 * mm))
 story.append(Paragraph("Under the hood", H2))
-for t in ["The kick is rendered at 4x oversampling and decimated with a sinc filter; the finished kick is soft-clipped above 0.8 and held under the true-peak Ceiling.",
+for t in ["The plugin renders the kick at 16x oversampling and decimates it with a windowed-sinc filter; the finished kick is soft-clipped above 0.8 and held under the true-peak Ceiling. Hard clip, soft clip and fold stages use first-order antiderivative anti-aliasing, and every stage is band-limited at 20 kHz so chained stages do not fold harmonics back. Hard clip feeding a fold at high drive aliases more than other settings; keep that combination moderate until you have listened to it.",
+          "The kick is stereo only when you use Pan, Width (above 100) or Mono on the Mixer page; otherwise both channels are identical. Mono below keeps the side signal out of the lows (default 120 Hz).",
           "Rendering runs on a background thread. The audio thread only plays a finished render, so a knob turn is heard when the new render is ready, not on the next buffer.",
           "Same mode plays one rendered kick on every key. Pitched mode re-renders the kick for each note (tail and pitch envelope scale with the note); until that note is ready, a resampled copy plays.",
           "Velocity is ignored. The plugin reports no latency.",
