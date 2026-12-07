@@ -50,6 +50,19 @@ Copy of the tail reversed, high-passed, level, length, lead-in before the hit. O
 - Original DSP only (no copied presets or code); each effect gets a level-match so louder never reads as better.
 - Latency: lookahead limiter and multiband crossovers report exact latency; offline render compensates it.
 
+## Reverb tail control (decided 2026-12-06)
+Reverb is not capped in post. Two exact tools on the FX page instead:
+- **Multiband reverb**: 4 bands (crossovers), each band has mix, decay, pre-delay, damping and **Stop at (ms)**: the band's reverb is faded out and cut at exactly that time after the hit, so you choose where the reverb lives (for example sub band 0 ms = dry, mids 300 ms, highs 900 ms).
+- **Multiband gate**: 4 bands, each with threshold, attack, hold, release, range, and a **time gate** mode that closes the band at an exact ms after the hit whatever the level.
+The render length grows to the longest Stop at (hard limit 3000 ms), so nothing is cut by accident.
+
+## Stereo (decided 2026-12-06)
+- Every part strip in the Mixer has **Pan, Width, Mono** (Mono forces centre and no width; default is centre, mono-compatible).
+- Width on a mono part adds decorrelated side content above about 250 Hz only, so the sum stays mono-safe.
+- The engine runs 1 channel when everything is centred and 2 linked channels otherwise; glue, limiter and saturation share detectors so the image does not shift.
+- Master: **Mono below** frequency (default 120 Hz) and a **multiband widener** on the FX page (4 bands, width 0 to 200 percent each, lowest band mono by default).
+- Mixer strips: TOK (synth click), BODY, SUB, LAYER 1 to 3 (these hold the click and attack samples, each strip shows its source name), REV.
+
 ## Mixer page
 - One strip per part: level fader with dB scale, pan is not used (kick stays mono), mute, solo, polarity flip, nudge in ms (phase and timing between layers), high-pass and low-pass, send to the part's FX chain (open it from the strip), meter with dB scale.
 - Master strip: output fader, true-peak meter, LUFS readout, mono check, the current phase-align toggle.
