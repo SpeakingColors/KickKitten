@@ -5,7 +5,8 @@ Status: design, not built. Old saves and all 21 factory presets must sound the s
 ## Pages
 1. **Kick** (today's page): pitch, click, body, sub, layers, drive, Sauce, glue, tone, limiter, Match, Render.
 2. **Hardstyle**: style switch, tok, tail tuning, per-part distortion stages, reverse tail.
-3. **FX**: multiband saturation, dynamic EQ, FX per EQ band.
+3. **FX**: effect rack (see below), multiband saturation, dynamic EQ, FX per EQ band.
+4. **Mixer**: one strip per part (TOK, BODY, SUB, LAYER 1 to 3, REV) plus a master strip.
 
 ## Parts (sources)
 TOK (click plus short punch), BODY (sine with pitch drop), SUB (sine at the tail pitch), LAYERS (3 sample layers), REV (reversed tail copy). Each part has level, solo and mute.
@@ -41,6 +42,19 @@ Copy of the tail reversed, high-passed, level, length, lead-in before the hit. O
 - **Dynamic EQ**: 6 bands (low shelf, 4 bells, high shelf). Per band: freq, gain, Q, threshold, ratio, attack, release, mode (static, cut when above, boost when above, boost when below). Live gain-reduction ring per band.
 - **FX per EQ band**: each dynamic band has a small FX slot applied to what that band selects: saturation, transient, bitcrush, none. Implementation: split the band with its filter pair, process, add back (parallel), so bands never fight each other.
 - dB scale on every meter, hover info bubbles, no scrollbars.
+
+## FX rack (FX page)
+- Effects: EQ (parametric, 6 bands), OTT-style multiband upward/downward compressor, opto-style compressor, multiband compressor, reverb (short room to plate, high-passed, mono-safe), limiter, plus the saturation and dynamic EQ above.
+- The same rack exists in two places: **per part** (each part has its own chain, up to 4 slots, drag to reorder) and **master** (after the part sum, before Sauce, glue and limiter).
+- Reverb on a kick is a tail shaper: pre-delay, size, damping, high-pass, mix; render length grows with it, and a tail cap protects the render.
+- Original DSP only (no copied presets or code); each effect gets a level-match so louder never reads as better.
+- Latency: lookahead limiter and multiband crossovers report exact latency; offline render compensates it.
+
+## Mixer page
+- One strip per part: level fader with dB scale, pan is not used (kick stays mono), mute, solo, polarity flip, nudge in ms (phase and timing between layers), high-pass and low-pass, send to the part's FX chain (open it from the strip), meter with dB scale.
+- Master strip: output fader, true-peak meter, LUFS readout, mono check, the current phase-align toggle.
+- Solo and mute are for auditioning and never change the exported kick unless the user leaves them set.
+- Mixer values are saved with the preset.
 
 ## Rules carried over
 No telemetry. Offline installers. Parity test between JS mockup and C++ on every factory preset. Version, backup v1 first, ship as v0.2.0.
