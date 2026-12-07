@@ -13,7 +13,8 @@ static juce::String paramName (int i)
         return "Layer " + juce::String (idn[1] - '0' + 1) + " " + lab.toLowerCase();
     return lab.substring (0, 1) + lab.substring (1).toLowerCase();
 }
-static bool isSwitch (const char* id) { return std::strcmp (id, "lim") == 0 || std::strcmp (id, "palign") == 0; }
+static bool isSwitch (const SpecInfo& s) { return s.mn == 0 && s.mx == 1 && s.dec == 0 && s.unit[0] == 0; }
+static bool isStepped (const SpecInfo& s) { const std::string n (s.id); return n == "style" || (n.size() > 4 && n.compare (n.size() - 4, 4, "type") == 0); }
 
 juce::AudioProcessorValueTreeState::ParameterLayout KickProcessor::makeLayout()
 {
@@ -22,9 +23,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout KickProcessor::makeLayout()
     {
         const auto& s = SPEC[i];
         const juce::ParameterID pid { s.id, 1 };
-        if (isSwitch (s.id)) { l.add (std::make_unique<juce::AudioParameterBool> (pid, paramName (i), s.def > 0.5)); continue; }
+        if (isSwitch (s)) { l.add (std::make_unique<juce::AudioParameterBool> (pid, paramName (i), s.def > 0.5)); continue; }
         juce::NormalisableRange<float> r ((float) s.mn, (float) s.mx);
-        if (s.lg)
+        if (isStepped (s)) r = juce::NormalisableRange<float> ((float) s.mn, (float) s.mx, 1.0f);
+        else if (s.sk > 0)
+        {
+            const float k = (float) s.sk;
+            r = juce::NormalisableRange<float> ((float) s.mn, (float) s.mx,
+                [k] (float a, float b, float n) { return a + (b - a) * std::pow (n, k); },
+                [k] (float a, float b, float v) { return std::pow (juce::jlimit (0.0f, 1.0f, (v - a) / (b - a)), 1.0f / k); },
+                [] (float a, float b, float v) { return juce::jlimit (a, b, v); });
+        }
+        else if (s.lg)
             r = juce::NormalisableRange<float> ((float) s.mn, (float) s.mx,
                 [] (float a, float b, float n) { return a * std::pow (b / a, n); },
                 [] (float a, float b, float v) { return std::log (v / a) / std::log (b / a); },

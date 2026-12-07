@@ -700,9 +700,19 @@ function distStage(C,fs,o){
     :o.type===4?(v=>{let u=g*v;u=u>1?1:u<-1?-1:u;return 1.5*(u-u*u*u/3);})
     :(v=>Math.sin(Math.PI/2*gF*v));
   const m=Math.min(N,Math.floor(0.12*fs));let ri=0,ro=0;
-  const Y=pre.map(a=>{const y=new Float32Array(N);for(let i=0;i<N;i++){const v=f(a[i]/pk)*pk;y[i]=v;if(i<m){ri+=a[i]*a[i];ro+=v*v;}}return y;});
+  /* hard clip, soft clip and fold use first-order antiderivative anti-aliasing (ADAA), so their sharp edges make far less aliasing */
+  const aF=Math.PI/2*gF,ad=o.type===3?{inp:v=>g*v,f:u=>u>1?1:u<-1?-1:u,F:u=>{const a=Math.abs(u);return a<=1?u*u/2:a-0.5;}}
+    :o.type===4?{inp:v=>g*v,f:u=>{u=u>1?1:u<-1?-1:u;return 1.5*(u-u*u*u/3);},F:u=>{const a=Math.abs(u);return a<=1?0.75*u*u-0.125*u*u*u*u:a-0.375;}}
+    :o.type===5?{inp:v=>v,f:u=>Math.sin(aF*u),F:u=>-Math.cos(aF*u)/aF}:null;
+  const Y=pre.map(a=>{const y=new Float32Array(N);let u0=0;
+    for(let i=0;i<N;i++){let v;
+      if(ad){const u=ad.inp(a[i]/pk),d=u-u0;v=(Math.abs(d)>1e-6?(ad.F(u)-ad.F(u0))/d:ad.f((u+u0)/2))*pk;u0=u;}
+      else v=f(a[i]/pk)*pk;
+      y[i]=v;if(i<m){ri+=a[i]*a[i];ro+=v*v;}}
+    return y;});
   const mk=ro>1e-12?clamp(Math.sqrt(ri/ro),0.25,4):1,mx=o.mix/100;
-  const lp=o.tone<19500?C.map(()=>[bqMake('lp',Math.min(o.tone,fs*0.45),fs),bqMake('lp',Math.min(o.tone,fs*0.45),fs)]):null;
+  /* band-limit every stage at 20 kHz (when oversampled) so a stage cannot feed its own harmonics to the next one, which would fold them back */
+  const fc=fs>60000?Math.min(o.tone,20000):o.tone,lp=(o.tone<19500||fs>60000)?C.map(()=>[bqMake('lp',Math.min(fc,fs*0.45),fs),bqMake('lp',Math.min(fc,fs*0.45),fs)]):null;
   return C.map((c,ci)=>{const out=new Float32Array(N);
     for(let i=0;i<N;i++){let v=c[i]*(1-mx)+Y[ci][i]*mk*mx;if(lp)v=bqRun(lp[ci][1],bqRun(lp[ci][0],v));out[i]=v;}
     return out;});}

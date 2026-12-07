@@ -2,7 +2,7 @@
 // Usage: node tools/export_layout.js   (needs playwright)
 const {chromium}=require('playwright');const fs=require('fs');const path=require('path');
 (async()=>{const b=await chromium.launch();const pg=await b.newPage({viewport:{width:1800,height:1100}});
-await pg.goto('file://'+path.resolve('docs/mockups/KickKitten-v1.html'));await pg.waitForTimeout(1200);
+await pg.goto('file://'+path.resolve('docs/mockup/index.html'));await pg.waitForTimeout(1200);
 const out=await pg.evaluate(()=>{
   const k=window.__kk;
   const win=document.getElementById('win');const wr0=win.getBoundingClientRect();const sc=wr0.width/1640;
@@ -20,7 +20,7 @@ const out=await pg.evaluate(()=>{
 });
 fs.writeFileSync('assets/layout.json',JSON.stringify(out,null,1));
 const data=await pg.evaluate(()=>{const k=window.__kk;
-  const spec=k.SPEC.map(s=>({id:s.id,label:s.label,min:s.min,max:s.max,unit:s.unit,dec:s.dec,def:s.def,log:!!s.log,tip:s.tip}));
+  const spec=k.SPEC.map(s=>({id:s.id,label:s.label,min:s.min,max:s.max,unit:s.unit,dec:s.dec,def:s.def,log:!!s.log,sk:s.sk||0,tip:s.tip}));
   const bank=k.BANK.map((b,i)=>({name:b.name,group:b.group,sub:b.sub,len:b.len}));
   const pre=k.FACTORY.map(f=>({name:f.name,tag:f.tag,p:f.p}));
   const names=k.SRCN,lens=k.SRCLEN;

@@ -2,6 +2,7 @@
 #include <cmath>
 #include <algorithm>
 #include <cstdint>
+#include <string>
 namespace kk
 {
 namespace
@@ -262,75 +263,315 @@ double lufs400(const std::vector<float>& b, double sr)
 double envValue(const std::vector<EnvDot>& e, double ms) { return envF(e, ms); }
 std::vector<float> renderLayer(const Params& p, int layer, double fs, int N, const SampleLookup& lookup) { return genLayer(p, layer, fs, N, lookup); }
 
-std::vector<float> renderKick(const Params& p, double sr, const SampleLookup& lookup, GlueInfo* glue, int OS)
+
+namespace
 {
-    const double fs = sr * OS, hold = p[id::hold] / 1000, dec = p[id::decay] / 1000, len = hold + dec + 0.025;
-    const int N = (int) std::ceil(len * fs);
-    std::vector<float> x((size_t) N, 0.f);
-    const double w0 = 2 * kPi * p[id::clickFreq] / fs, al = std::sin(w0) / (2 * 1.2), cw = std::cos(w0);
-    const double b0 = al / (1 + al), b2 = -al / (1 + al), a1 = -2 * cw / (1 + al), a2 = (1 - al) / (1 + al);
-    double x1 = 0, x2 = 0, y1 = 0, y2 = 0, phi = 0; uint32_t seed = 12345;
-    const double swl = p[id::swell] / 1000, shp = p[id::ampShape] != 0 ? p[id::ampShape] : 1.0, tauC = (p[id::clickLen] / 1000) / 4.6, sw = p[id::sweep] / 1000, twoPi = 2 * kPi;
-    const double bl = p[id::body] / 100, sl = p[id::sub] / 100, cl = p[id::clickLvl] / 100 * 1.1;
-    const bool useEnv = p.env.size() >= 2;
-    for (int i = 0; i < N; ++i)
+using Sig = std::vector<float>;
+using Chans = std::vector<Sig>;
+enum : unsigned { kT = 1, kB = 2, kS = 4, kL1 = 8, kL2 = 16, kL3 = 32, kR = 64 };
+struct PartIdx { int lvl, mute, solo, pol, nud, hp, lp, pan, wid, mono; };
+struct StageIdx { int on, type, amt, eqF, eqG, eqQ, tone, mix, m[5]; };
+struct Idx { PartIdx part[7]; StageIdx st[3]; int tokClean, monoBelow, rvOn, rvStart, rvLen, rvLvl, rvHp; };
+const Idx& IDX()
+{
+    static const Idx I = []
     {
-        const double t = i / fs;
-        const double f = useEnv ? envF(p.env, t * 1000) : p[id::tailHz] + (p[id::startHz] - p[id::tailHz]) * std::exp(-3 * std::pow(t / sw, p[id::curve]));
-        phi += twoPi * f / fs;
-        const double amp = t < hold ? 1.0 : std::pow(10.0, -3 * std::pow((t - hold) / dec, shp));
-        const double swg = swl > 0 && t < swl ? std::pow(10.0, -1.2 * (1 - t / swl)) : 1.0;
-        const double tone = std::sin(phi) * (bl * std::exp(-t / 0.035) + sl) * amp * swg;
-        seed = seed * 1664525u + 1013904223u;
-        const double n = seed / 2147483648.0 - 1;
-        const double bp = b0 * n + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = n; y2 = y1; y1 = bp;
-        const double click = t < tauC * 8 ? bp * std::exp(-t / tauC) : 0.0;
-        x[(size_t) i] = (float) (0.5 * (tone + cl * click));
-    }
-    const bool pal = p[id::palign] != 0; const int na = std::min(N, (int) std::floor(0.004 * fs));
-    for (int i = 0; i < 3; ++i)
-    {
-        auto L = genLayer(p, i, fs, N, lookup);
-        if (!L.empty())
+        Idx x {};
+        const char* pid[7] = { "T", "B", "S", "L1", "L2", "L3", "R" };
+        for (int n = 0; n < 7; ++n)
         {
-            double sg = 1;
-            if (pal) { double d = 0; for (int q = 0; q < na; ++q) d += (double) x[(size_t) q] * L[(size_t) q]; if (d < 0) sg = -1; }
-            for (int q = 0; q < N; ++q) x[(size_t) q] = (float) (x[(size_t) q] + sg * L[(size_t) q]);
+            auto f = [&] (const char* s) { return specIndex ((std::string ("m") + pid[n] + s).c_str()); };
+            x.part[n] = { f ("Lvl"), f ("Mute"), f ("Solo"), f ("Pol"), f ("Nud"), f ("Hp"), f ("Lp"), f ("Pan"), f ("Wid"), f ("Mono") };
         }
-    }
-    { const int fl = (int) std::floor(0.01 * fs); for (int q = std::max(0, N - fl); q < N; ++q) x[(size_t) q] = (float) (x[(size_t) q] * (double) (N - q) / fl); }
-    const double dr = p[id::drive] / 100, tr = p[id::trans] / 100, fz = p[id::fuzz] / 100;
-    if (dr > 0 || tr > 0 || fz > 0)
+        for (int s = 0; s < 3; ++s)
+        {
+            auto f = [&] (const char* n) { return specIndex ((std::string ("d") + std::to_string (s + 1) + n).c_str()); };
+            x.st[s] = { f ("on"), f ("type"), f ("amt"), f ("eqF"), f ("eqG"), f ("eqQ"), f ("tone"), f ("mix"), { f ("mT"), f ("mB"), f ("mS"), f ("mL"), f ("mR") } };
+        }
+        x.tokClean = specIndex ("tokClean"); x.monoBelow = specIndex ("monoBelow"); x.rvOn = specIndex ("rvOn"); x.rvStart = specIndex ("rvStart");
+        x.rvLen = specIndex ("rvLen"); x.rvLvl = specIndex ("rvLvl"); x.rvHp = specIndex ("rvHp");
+        return x;
+    }();
+    return I;
+}
+double ap1Coef(double fc, double fs) { const double t = std::tan(kPi * std::min(fc, fs * 0.4) / fs); return (t - 1) / (t + 1); }
+Sig decorr(const Sig& x, double fs)
+{
+    const size_t N = x.size(); Sig s(N);
+    Bq h = bqMake(BqType::hp, 250, fs), h2 = bqMake(BqType::hp, 250, fs);
+    const double A[4] = { ap1Coef(260, fs), ap1Coef(620, fs), ap1Coef(1400, fs), ap1Coef(3300, fs) }; double st[4][2] = {};
+    for (size_t i = 0; i < N; ++i)
     {
-        const double gd = 1 + 7 * std::pow(dr, 1.5), gt = 1 + 4 * tr, gf = 1 + 12 * fz, bf = 0.15 * fz;
-        auto sf = [] (double u) { return u / std::sqrt(1 + u * u); };
-        const double sb = sf(bf);
-        const int m = std::min(N, (int) std::floor(0.12 * fs)); double ri = 0, ro = 0;
-        std::vector<float> y((size_t) N);
+        double v = bqRun(h2, bqRun(h, x[i]));
+        for (int q = 0; q < 4; ++q) { const double o = A[q] * (v - st[q][1]) + st[q][0]; st[q][0] = v; st[q][1] = o; v = o; }
+        s[i] = (float) v;
+    }
+    return s;
+}
+Chans stereoize(const Sig& x, double pan, double wid, bool mono, double fs)
+{
+    if (mono) { pan = 0; wid = 100; }
+    if (pan == 0 && wid <= 100) return { x };
+    const size_t N = x.size(); Sig L(N), R(N);
+    const double a = (pan / 100 + 1) * kPi / 4, gl = std::cos(a) * std::sqrt(2.0), gr = std::sin(a) * std::sqrt(2.0);
+    const double k = wid > 100 ? (wid - 100) / 100 * 0.7 : 0.0; Sig s; if (k > 0) s = decorr(x, fs);
+    for (size_t i = 0; i < N; ++i) { const double sd = k > 0 ? k * s[i] : 0.0; L[i] = (float) (gl * (x[i] + sd)); R[i] = (float) (gr * (x[i] - sd)); }
+    return { L, R };
+}
+bool partMix(const Params& p, int n, const Sig& x, double fs, bool solo, Chans& out)
+{
+    const auto& I = IDX().part[n];
+    if (p[I.mute] > 0.5 || (solo && ! (p[I.solo] > 0.5))) return false;
+    const double g = std::pow(10.0, p[I.lvl] / 20) * (p[I.pol] > 0.5 ? -1 : 1);
+    const int N = (int) x.size(), nud = (int) std::lround(p[I.nud] / 1000 * fs);
+    const bool hpOn = p[I.hp] > 20.5, lpOn = p[I.lp] < 19999;
+    Sig y = x;
+    if (g != 1 || nud != 0 || hpOn || lpOn)
+    {
+        Bq hp = hpOn ? bqMake(BqType::hp, std::min(p[I.hp], fs * 0.45), fs) : Bq {}, lp = lpOn ? bqMake(BqType::lp, std::min(p[I.lp], fs * 0.45), fs) : Bq {};
         for (int i = 0; i < N; ++i)
         {
-            double v = x[(size_t) i];
+            const int j = i - nud; double v = j >= 0 && j < N ? (double) x[(size_t) j] : 0.0;
+            if (hpOn) v = bqRun(hp, v);
+            if (lpOn) v = bqRun(lp, v);
+            y[(size_t) i] = (float) (v * g);
+        }
+    }
+    out = stereoize(y, p[I.pan], p[I.wid], p[I.mono] > 0.5, fs);
+    return true;
+}
+Chans sumC(const std::vector<const Chans*>& list, int N)
+{
+    bool st = false; for (auto* c : list) if (c->size() == 2) st = true;
+    Chans out((size_t) (st ? 2 : 1), Sig((size_t) N, 0.f));
+    for (auto* C : list)
+        for (size_t c = 0; c < out.size(); ++c)
+        {
+            const Sig& a = (*C)[std::min(c, C->size() - 1)]; Sig& o = out[c];
+            for (int i = 0; i < N; ++i) o[(size_t) i] += a[(size_t) i];
+        }
+    return out;
+}
+Chans legacyDist(Chans C, double fs, const Params& p)
+{
+    const double dr = p[id::drive] / 100, tr = p[id::trans] / 100, fz = p[id::fuzz] / 100;
+    if (! (dr > 0 || tr > 0 || fz > 0)) return C;
+    const double gd = 1 + 7 * std::pow(dr, 1.5), gt = 1 + 4 * tr, gf = 1 + 12 * fz, bf = 0.15 * fz;
+    auto sf = [] (double u) { return u / std::sqrt(1 + u * u); };
+    const double sb = sf(bf); const int N = (int) C[0].size(), m = std::min(N, (int) std::floor(0.12 * fs)); double ri = 0, ro = 0;
+    Chans Y;
+    for (auto& c : C)
+    {
+        Sig y((size_t) N);
+        for (int i = 0; i < N; ++i)
+        {
+            double v = c[(size_t) i];
             if (dr > 0) v = std::tanh(gd * v) / std::tanh(gd * 0.7);
             if (tr > 0) { const double u = v + 0.5 * tr * v * v; v = std::tanh(gt * u) / std::tanh(gt * 0.7); }
             if (fz > 0) v = (sf(gf * v + bf) - sb) / sf(gf * 0.7);
             y[(size_t) i] = (float) v;
-            if (i < m) { ri += (double) x[(size_t) i] * x[(size_t) i]; ro += (double) y[(size_t) i] * y[(size_t) i]; }
+            if (i < m) { ri += (double) c[(size_t) i] * c[(size_t) i]; ro += v * v; }
         }
-        const double mk = ro > 1e-12 ? clampd(std::sqrt(ri / ro), 0.4, 2.5) : 1.0;
-        for (int i = 0; i < N; ++i) x[(size_t) i] = (float) (y[(size_t) i] * mk);
+        Y.push_back(std::move(y));
     }
-    sauceFx(x, fs, p);
-    glueFx(x, fs, p, glue);
-    toneFx(x, fs, p);
-    limiterFx(x, fs, p);
+    const double mk = ro > 1e-12 ? clampd(std::sqrt(ri / ro), 0.4, 2.5) : 1.0;
+    for (auto& y : Y) for (auto& v : y) v = (float) (v * mk);
+    return Y;
+}
+struct StageOpt { int type; double amt, eqF, eqG, eqQ, tone, mix; };
+Chans distStage(const Chans& C, double fs, const StageOpt& o)
+{
+    const int N = (int) C[0].size(); const double amt = o.amt / 100, g = 1 + 30 * std::pow(amt, 1.5), bf = 0.15 * amt;
+    auto sf = [] (double u) { return u / std::sqrt(1 + u * u); };
+    const double sbf = sf(bf), tg = std::tanh(g), gF = 1 + (g - 1) * 0.2;
+    Chans pre = C; double pk = 1e-9;
+    for (auto& a : pre) { peqRun(a, fs, o.eqF, o.eqQ, o.eqG); for (int i = 0; i < N; ++i) pk = std::max(pk, (double) std::abs(a[(size_t) i])); }
+    auto f = [&] (double v) -> double
     {
-        const double c = p[id::clip] / 100, gc = 1 + 3 * c, tg = std::tanh(gc), R = 1 - twoPi * 8 / fs;
-        double px = 0, py = 0;
+        switch (o.type)
+        {
+            case 0: return std::tanh(g * v) / tg;
+            case 1: { const double u = v + 0.5 * amt * v * v; return std::tanh(g * u) / tg; }
+            case 2: return (sf(g * v + bf) - sbf) / sf(g);
+            case 3: { const double u = g * v; return u > 1 ? 1 : (u < -1 ? -1 : u); }
+            case 4: { double u = g * v; u = u > 1 ? 1 : (u < -1 ? -1 : u); return 1.5 * (u - u * u * u / 3); }
+            default: return std::sin(kPi / 2 * gF * v);
+        }
+    };
+    const int m = std::min(N, (int) std::floor(0.12 * fs)); double ri = 0, ro = 0; Chans Y;
+    for (auto& a : pre)
+    {
+        Sig y((size_t) N);
+        double u0 = 0;
         for (int i = 0; i < N; ++i)
         {
-            double v = x[(size_t) i]; if (c > 0) v = std::tanh(gc * v) / tg;
-            const double o = v - px + R * py; px = v; py = o; x[(size_t) i] = (float) o;
+            double v;
+            if (o.type >= 3)   // first-order antiderivative anti-aliasing for hard clip, soft clip and fold
+            {
+                const double vin = a[(size_t) i] / pk, u = o.type == 5 ? vin : g * vin, d = u - u0, aF = kPi / 2 * gF;
+                auto fn = [&] (double x) { if (o.type == 3) return x > 1 ? 1.0 : (x < -1 ? -1.0 : x); if (o.type == 4) { x = x > 1 ? 1.0 : (x < -1 ? -1.0 : x); return 1.5 * (x - x * x * x / 3); } return std::sin(aF * x); };
+                auto F1 = [&] (double x) { const double ax = std::abs(x); if (o.type == 3) return ax <= 1 ? x * x / 2 : ax - 0.5; if (o.type == 4) return ax <= 1 ? 0.75 * x * x - 0.125 * x * x * x * x : ax - 0.375; return -std::cos(aF * x) / aF; };
+                v = (std::abs(d) > 1e-6 ? (F1(u) - F1(u0)) / d : fn((u + u0) / 2)) * pk; u0 = u;
+            }
+            else v = f(a[(size_t) i] / pk) * pk;
+            y[(size_t) i] = (float) v; if (i < m) { ri += (double) a[(size_t) i] * a[(size_t) i]; ro += v * v; }
         }
+        Y.push_back(std::move(y));
+    }
+    const double mk = ro > 1e-12 ? clampd(std::sqrt(ri / ro), 0.25, 4) : 1.0, mx = o.mix / 100;
+    const double fc = fs > 60000 ? std::min(o.tone, 20000.0) : o.tone;   // band-limit each stage at 20 kHz when oversampled
+    const bool useLp = o.tone < 19500 || fs > 60000; Chans out;
+    for (size_t ci = 0; ci < C.size(); ++ci)
+    {
+        Bq l1 = bqMake(BqType::lp, std::min(fc, fs * 0.45), fs), l2 = l1; Sig s((size_t) N);
+        for (int i = 0; i < N; ++i)
+        {
+            double v = C[ci][(size_t) i] * (1 - mx) + Y[ci][(size_t) i] * mk * mx;
+            if (useLp) v = bqRun(l2, bqRun(l1, v));
+            s[(size_t) i] = (float) v;
+        }
+        out.push_back(std::move(s));
+    }
+    return out;
+}
+void glueFxC(Chans& C, double fs, const Params& p, GlueInfo* gi)
+{
+    const int N = (int) C[0].size(); const double w = p[id::sGlue] / 100; double pk0 = 1e-9; for (auto& c : C) pk0 = std::max(pk0, pkOf(c));
+    const double thr = pk0 * std::pow(10.0, p[id::gThr] / 20), ca = std::exp(-1 / (p[id::gAtk] / 1000 * fs)), cr = std::exp(-1 / (p[id::gRel] / 1000 * fs)), ex = 1 - 1 / p[id::gRat];
+    const int nb = GlueInfo::nb, bin = std::max(1, (int) std::floor(fs / 1000));
+    std::vector<float> lv((size_t) nb, 1e-6f), gr((size_t) nb, 1.f); Chans Y(C.size(), Sig((size_t) N)); double env = 0;
+    for (int i = 0; i < N; ++i)
+    {
+        double a = 0; for (auto& c : C) a = std::max(a, (double) std::abs(c[(size_t) i]));
+        env = a > env ? ca * env + (1 - ca) * a : cr * env + (1 - cr) * a;
+        const double g = env > thr ? std::pow(thr / env, ex) : 1.0, ge = 1 - w + w * g;
+        for (size_t c = 0; c < C.size(); ++c) Y[c][(size_t) i] = (float) (C[c][(size_t) i] * ge);
+        const int b = i / bin;
+        if (b < nb) { if (a > lv[(size_t) b]) lv[(size_t) b] = (float) a; if (ge < gr[(size_t) b]) gr[(size_t) b] = (float) ge; }
+    }
+    if (w > 0) { double pk1 = 1e-9; for (auto& y : Y) pk1 = std::max(pk1, pkOf(y)); const double sc = pk0 / pk1; for (size_t c = 0; c < C.size(); ++c) for (int i = 0; i < N; ++i) C[c][(size_t) i] = (float) (Y[c][(size_t) i] * sc); }
+    if (gi)
+    {
+        auto db = [] (double v) { return 20 * std::log10(std::max(v, 1e-6)); }; double mg = 0;
+        for (int b = 0; b < nb; ++b) { gi->gr[b] = (float) db(gr[(size_t) b]); gi->lv[b] = (float) db(lv[(size_t) b]); mg = std::min(mg, (double) gi->gr[b]); }
+        gi->thr = (float) db(thr); gi->pk = (float) db(pk0); gi->mg = (float) (w > 0 ? mg : 0); gi->on = w > 0;
+    }
+}
+void limiterFxC(Chans& C, double fs, const Params& p)
+{
+    if (p[id::lim] == 0) return;
+    const int N = (int) C[0].size(); const double G = std::pow(10.0, p[id::limG] / 20); double ceil = 1e-9; for (auto& c : C) ceil = std::max(ceil, pkOf(c));
+    const int L = std::max(2, (int) std::lround(0.0015 * fs)); const double cr = std::exp(-1 / (8.0 / 1000 * fs));
+    std::vector<float> r((size_t) N), gm((size_t) N), gs((size_t) N);
+    for (int i = 0; i < N; ++i) { double a = 0; for (auto& c : C) a = std::max(a, (double) std::abs(c[(size_t) i])); a *= G; r[(size_t) i] = (float) (a > ceil ? ceil / a : 1.0); }
+    for (int i = 0; i < N; ++i) { float m = 1.f; const int e = std::min(N, i + L); for (int j = i; j < e; ++j) if (r[(size_t) j] < m) m = r[(size_t) j]; gm[(size_t) i] = m; }
+    double prev = 1;
+    for (int i = 0; i < N; ++i) { const double v = gm[(size_t) i]; prev = v < prev ? v : prev + (v - prev) * (1 - cr); gs[(size_t) i] = (float) prev; }
+    std::vector<double> q((size_t) N + 1, 0.0); for (int i = 0; i < N; ++i) q[(size_t) i + 1] = q[(size_t) i] + gs[(size_t) i];
+    for (int i = 0; i < N; ++i)
+    {
+        const int s = std::max(0, i - L + 1); const double g = (q[(size_t) i + 1] - q[(size_t) s] + (L - (i + 1 - s)) * 1.0) / L, m = std::min(g, (double) r[(size_t) i]);
+        for (auto& c : C) c[(size_t) i] = (float) (c[(size_t) i] * G * m);
+    }
+}
+}
+
+StereoKick renderKickStereo(const Params& p, double sr, const SampleLookup& lookup, GlueInfo* glue, int OS, PartPeaks* peaks)
+{
+    const auto& I = IDX();
+    const double fs = sr * OS, hold = p[id::hold] / 1000, dec = p[id::decay] / 1000, len = hold + dec + 0.025;
+    const int Nd = (int) std::ceil(len * fs), fl = (int) std::floor(0.01 * fs);
+    const bool revOn = p[I.rvOn] > 0.5;
+    const int Nr = revOn ? (int) std::ceil((p[I.rvStart] + p[I.rvLen]) / 1000 * fs) + fl : 0, N = std::max(Nd, Nr);
+    Sig tok((size_t) N, 0.f), body((size_t) N, 0.f), sub((size_t) N, 0.f);
+    const double w0 = 2 * kPi * p[id::clickFreq] / fs, al = std::sin(w0) / (2 * 1.2), cw = std::cos(w0);
+    const double b0 = al / (1 + al), b2 = -al / (1 + al), a1 = -2 * cw / (1 + al), a2 = (1 - al) / (1 + al);
+    double x1 = 0, x2 = 0, y1 = 0, y2 = 0, phi = 0; uint32_t seed = 12345;
+    const double swl = p[id::swell] / 1000, shp = p[id::ampShape] != 0 ? p[id::ampShape] : 1.0, tauC = (p[id::clickLen] / 1000) / 4.6, sw = std::max(p[id::sweep], 0.0) / 1000, twoPi = 2 * kPi;
+    const double bl = p[id::body] / 100, sl = p[id::sub] / 100, cl = p[id::clickLvl] / 100 * 1.1;
+    const bool useEnv = p.env.size() >= 2;
+    for (int i = 0; i < Nd; ++i)
+    {
+        const double t = i / fs;
+        const double f = useEnv ? envF(p.env, t * 1000) : (sw > 0 ? p[id::tailHz] + (p[id::startHz] - p[id::tailHz]) * std::exp(-3 * std::pow(t / sw, p[id::curve])) : p[id::tailHz]);
+        phi += twoPi * f / fs;
+        const double amp = t < hold ? 1.0 : std::pow(10.0, -3 * std::pow((t - hold) / dec, shp));
+        const double swg = swl > 0 && t < swl ? std::pow(10.0, -1.2 * (1 - t / swl)) : 1.0, sn = std::sin(phi) * amp * swg;
+        seed = seed * 1664525u + 1013904223u;
+        const double n = seed / 2147483648.0 - 1;
+        const double bp = b0 * n + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = n; y2 = y1; y1 = bp;
+        const double click = t < tauC * 8 ? bp * std::exp(-t / tauC) : 0.0;
+        tok[(size_t) i] = (float) (0.5 * (cl * click)); body[(size_t) i] = (float) (0.5 * (sn * bl * std::exp(-t / 0.035))); sub[(size_t) i] = (float) (0.5 * (sn * sl));
+    }
+    const bool pal = p[id::palign] != 0; const int na = std::min(N, (int) std::floor(0.004 * fs));
+    std::vector<float> acc((size_t) na);
+    for (int q = 0; q < na; ++q) acc[(size_t) q] = tok[(size_t) q] + body[(size_t) q] + sub[(size_t) q];
+    Sig Ls[3];
+    for (int i = 0; i < 3; ++i)
+    {
+        auto L = genLayer(p, i, fs, Nd, lookup);
+        if (L.empty()) continue;
+        double sg = 1;
+        if (pal) { double d = 0; for (int q = 0; q < na; ++q) d += (double) acc[(size_t) q] * L[(size_t) q]; if (d < 0) sg = -1; }
+        for (int q = 0; q < na; ++q) acc[(size_t) q] = (float) (acc[(size_t) q] + sg * L[(size_t) q]);
+        Ls[i].assign((size_t) N, 0.f); for (int q = 0; q < Nd; ++q) Ls[i][(size_t) q] = (float) (sg * L[(size_t) q]);
+    }
+    for (Sig* a : { &tok, &body, &sub, &Ls[0], &Ls[1], &Ls[2] })
+        if (! a->empty()) for (int q = std::max(0, Nd - fl); q < Nd; ++q) (*a)[(size_t) q] = (float) ((*a)[(size_t) q] * (Nd - q) / fl);
+    Sig rev;
+    if (revOn)
+    {
+        const int Lr = std::min(Nd, std::max(2, (int) std::lround(p[I.rvLen] / 1000 * fs))), st = (int) std::lround(p[I.rvStart] / 1000 * fs);
+        Sig seg((size_t) Lr); double pk = 1e-9;
+        for (int j = 0; j < Lr; ++j) { const double v = (double) body[(size_t) (Nd - 1 - j)] + sub[(size_t) (Nd - 1 - j)]; seg[(size_t) j] = (float) v; pk = std::max(pk, std::abs(v)); }
+        const double sc = (p[I.rvLvl] / 100) * 0.5 / pk; const bool hpOn = p[I.rvHp] > 20.5; Bq hp = hpOn ? bqMake(BqType::hp, std::min(p[I.rvHp], fs * 0.45), fs) : Bq {};
+        rev.assign((size_t) N, 0.f); const int e = std::min(fl, Lr >> 1);
+        for (int j = 0; j < Lr && st + j < N; ++j) { double v = seg[(size_t) j] * sc; if (hpOn) v = bqRun(hp, v); if (j >= Lr - e) v = v * (Lr - j) / e; rev[(size_t) (st + j)] = (float) v; }
+    }
+    bool anySolo = false; for (int n = 0; n < 7; ++n) if (p[I.part[n].solo] > 0.5) anySolo = true;
+    const Sig* src[7] = { &tok, &body, &sub, &Ls[0], &Ls[1], &Ls[2], &rev };
+    struct Group { Chans C; unsigned has; };
+    std::vector<Group> groups;
+    for (int n = 0; n < 7; ++n)
+    {
+        if (peaks) peaks->v[n] = 0.f;
+        if (src[n]->empty()) continue;
+        Chans C; if (! partMix(p, n, *src[n], fs, anySolo, C)) continue;
+        double m = 0; for (auto& c : C) for (float v : c) m = std::max(m, (double) std::abs(v));
+        if (peaks) peaks->v[n] = (float) m;
+        groups.push_back({ std::move(C), 1u << n });
+    }
+    const bool clean = p[I.tokClean] > 0.5;
+    for (int s = 0; s < 3; ++s)
+    {
+        const auto& S = I.st[s]; if (! (p[S.on] > 0.5)) continue;
+        unsigned mask = 0;
+        if (p[S.m[0]] > 0.5 && ! clean) mask |= kT; if (p[S.m[1]] > 0.5) mask |= kB; if (p[S.m[2]] > 0.5) mask |= kS;
+        if (p[S.m[3]] > 0.5) mask |= kL1 | kL2 | kL3; if (p[S.m[4]] > 0.5) mask |= kR;
+        std::vector<Group> rest, sel;
+        for (auto& g : groups) (g.has & mask ? sel : rest).push_back(std::move(g));
+        if (sel.empty()) { groups = std::move(rest); continue; }
+        std::vector<const Chans*> lst; unsigned has = 0; for (auto& g : sel) { lst.push_back(&g.C); has |= g.has; }
+        Chans bus = sumC(lst, N);
+        Chans out = distStage(bus, fs, { (int) p[S.type], p[S.amt], p[S.eqF], p[S.eqG], p[S.eqQ], p[S.tone], p[S.mix] });
+        groups = std::move(rest); groups.push_back({ std::move(out), has });
+    }
+    std::vector<const Chans*> mainL, tokL;
+    for (auto& g : groups) (clean && g.has == kT ? tokL : mainL).push_back(&g.C);
+    Chans C = legacyDist(sumC(mainL, N), fs, p);
+    if (! tokL.empty()) { std::vector<const Chans*> all { &C }; for (auto* t : tokL) all.push_back(t); C = sumC(all, N); }
+    for (auto& c : C) sauceFx(c, fs, p);
+    glueFxC(C, fs, p, glue);
+    for (auto& c : C) toneFx(c, fs, p);
+    limiterFxC(C, fs, p);
+    {
+        const double c = p[id::clip] / 100, gc = 1 + 3 * c, tg = std::tanh(gc), R = 1 - twoPi * 8 / fs;
+        for (auto& x : C) { double px = 0, py = 0; for (int i = 0; i < N; ++i) { double v = x[(size_t) i]; if (c > 0) v = std::tanh(gc * v) / tg; const double o = v - px + R * py; px = v; py = o; x[(size_t) i] = (float) o; } }
+    }
+    if (C.size() == 2 && p[I.monoBelow] > 20.5)
+    {
+        Bq h1 = bqMake(BqType::hp, std::min(p[I.monoBelow], fs * 0.45), fs), h2 = h1;
+        for (int i = 0; i < N; ++i) { const double m = ((double) C[0][(size_t) i] + C[1][(size_t) i]) / 2, s = bqRun(h2, bqRun(h1, ((double) C[0][(size_t) i] - C[1][(size_t) i]) / 2)); C[0][(size_t) i] = (float) (m + s); C[1][(size_t) i] = (float) (m - s); }
     }
     const int M = 12 * OS; std::vector<double> h((size_t) (2 * M + 1)); const double fc = 0.45 * sr / fs; double hs = 0;
     for (int k = 0; k <= 2 * M; ++k)
@@ -340,20 +581,35 @@ std::vector<float> renderKick(const Params& p, double sr, const SampleLookup& lo
         h[(size_t) k] = s * wv; hs += h[(size_t) k];
     }
     for (auto& v : h) v /= hs;
-    const int No = N / OS; std::vector<float> out((size_t) No);
-    const double g = std::pow(10.0, p[id::out] / 20) * p.pol;
-    for (int j = 0; j < No; ++j)
+    const int No = N / OS; const double g = std::pow(10.0, p[id::out] / 20) * p.pol;
+    std::vector<Sig> outs;
+    for (auto& x : C)
     {
-        double a = 0; const int c0 = j * OS - M;
-        for (int k = 0; k <= 2 * M; ++k) { const int idx = c0 + k; if (idx >= 0 && idx < N) a += h[(size_t) k] * x[(size_t) idx]; }
-        a *= g; const double ab = std::abs(a);
-        if (ab > 0.8) a = sgn(a) * (0.8 + 0.2 * std::tanh((ab - 0.8) / 0.2));
-        out[(size_t) j] = (float) a;
+        Sig out((size_t) No);
+        for (int j = 0; j < No; ++j)
+        {
+            double a = 0; const int c0 = j * OS - M;
+            for (int k = 0; k <= 2 * M; ++k) { const int idx = c0 + k; if (idx >= 0 && idx < N) a += h[(size_t) k] * x[(size_t) idx]; }
+            a *= g; const double ab = std::abs(a);
+            if (ab > 0.8) a = sgn(a) * (0.8 + 0.2 * std::tanh((ab - 0.8) / 0.2));
+            out[(size_t) j] = (float) a;
+        }
+        outs.push_back(std::move(out));
     }
     {
-        const double cl2 = std::pow(10.0, p[id::ceil] / 20), tp = truePeak(out);
-        if (tp > cl2) { const double sc = cl2 / tp; for (auto& v : out) v = (float) (v * sc); }
+        const double cl2 = std::pow(10.0, p[id::ceil] / 20); double tp = 0; for (auto& o : outs) tp = std::max(tp, truePeak(o));
+        if (tp > cl2) { const double sc = cl2 / tp; for (auto& o : outs) for (auto& v : o) v = (float) (v * sc); }
     }
-    return out;
+    StereoKick k; k.l = std::move(outs[0]); if (outs.size() == 2) k.r = std::move(outs[1]);
+    return k;
+}
+std::vector<float> StereoKick::mid() const
+{
+    if (r.empty()) return l;
+    std::vector<float> m(l.size()); for (size_t i = 0; i < m.size(); ++i) m[i] = (float) (((double) l[i] + r[i]) / 2); return m;
+}
+std::vector<float> renderKick(const Params& p, double sr, const SampleLookup& lookup, GlueInfo* glue, int OS)
+{
+    return renderKickStereo(p, sr, lookup, glue, OS, nullptr).mid();
 }
 }

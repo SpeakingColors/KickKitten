@@ -8,7 +8,7 @@ namespace kk
 namespace id { enum { 
 #include "SpecEnum.inc"
 }; }
-struct SpecInfo { const char* id; const char* label; double mn, mx; const char* unit; int dec; double def; bool lg; const char* tip; };
+struct SpecInfo { const char* id; const char* label; double mn, mx; const char* unit; int dec; double def; bool lg; double sk; const char* tip; };
 extern const SpecInfo SPEC[id::NPARAMS];
 int specIndex(const char* name);   // -1 when unknown
 
