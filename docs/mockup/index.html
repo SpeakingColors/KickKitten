@@ -307,7 +307,7 @@ const KEYS=[];for(let m=23;m<=39;m++)KEYS.push([NOTE[m%12]+(Math.floor(m/12)-1),
 const SPEC=[
  {id:'tailHz',label:'Tail',min:30,max:80,log:1,unit:' Hz',dec:1,def:55,tip:'The pitch the kick settles on. Tune it to the root note of your track so kick and sub bass add up instead of fighting. A1 is 55 Hz, F#1 is 46.25 Hz.'},
  {id:'startHz',label:'Start',min:200,max:4000,log:1,unit:' Hz',dec:0,def:900,tip:'Pitch at the very first moment. A high start (about 800 to 1000 Hz) gives the snap.'},
- {id:'sweep',label:'Sweep',min:8,max:80,log:1,unit:' ms',dec:1,def:30,tip:'How fast the pitch falls from Start to Tail. About 25 to 35 ms is tight. Around 80 ms starts to sound like a laser.'},
+ {id:'sweep',label:'Sweep',min:0,max:1400,sk:3,unit:' ms',dec:1,def:30,tip:'How long the pitch takes to fall from Start to Tail, from 0 to 1400 ms. Trance is tight at about 25 to 35 ms. Gabber drops in 10 to 50 ms. Hardstyle tails often drop over 100 to 400 ms. 0 means no fall.'},
  {id:'curve',label:'Curve',min:0.5,max:2,log:1,unit:'',dec:2,def:1,tip:'Shape of the fall. 1.00 is exponential. Lower drops faster at the start, higher drops slower at the start.'},
  {id:'clickLvl',label:'Level',min:0,max:100,unit:' %',dec:0,def:50,tip:'Loudness of the click, the short high knock that lets you hear the kick inside a wall of supersaws.'},
  {id:'clickFreq',label:'Freq',min:1500,max:8000,log:1,unit:' Hz',dec:0,def:3500,tip:'Centre frequency of the click. Roughly 2 to 5 kHz cuts through leads.'},
@@ -353,6 +353,45 @@ for(let i=0;i<3;i++){const n='ABC'[i];
    {id:`l${i}hp`,label:'HP',min:20,max:8000,log:1,unit:' Hz',dec:0,def:20,tip:'High-pass filter. Cuts the lows of the layer so it does not fight the sub. At 20 Hz it is off.'},
    {id:`l${i}lp`,label:'LP',min:500,max:20000,log:1,unit:' Hz',dec:0,def:20000,tip:'Low-pass filter. Softens the highs of the layer. At 20 kHz it is off.'});
   LK.push(`l${i}src`,`l${i}pol`);}
+const ENVMAX=1400;
+const PID=['T','B','S','L1','L2','L3','R'],PNAME=['Click','Body','Sub','Layer 1','Layer 2','Layer 3','Reverse tail'];
+const PDESC=['the synth click (the short high knock at the start)','the pitched body in the first tens of milliseconds','the sub tail on the Tail pitch','sample layer 1 (a click or attack from the sound bank)','sample layer 2 (a click or attack from the sound bank)','sample layer 3 (a click or attack from the sound bank)','the reversed tail that swells in before the next kick'];
+const DTYPES=['Drive','Transistor','Fuzz','Hard clip','Soft clip','Fold'];
+const STYLES=['Custom','Euphoric','Raw','Hardcore','UK hardcore','Trance'];
+(function(){
+ const A=(id,label,min,max,def,unit,dec,tip,x)=>SPEC.push(Object.assign({id,label,min,max,unit,dec,def,tip},x||{}));
+ PID.forEach((id,n)=>{const k='m'+id,d=PDESC[n];
+  A(k+'Lvl','Level',-60,12,0,' dB',1,`Level of ${d} in the mix.`);
+  A(k+'Mute','Mute',0,1,0,'',0,`Silences ${d}.`);
+  A(k+'Solo','Solo',0,1,0,'',0,`Plays only the soloed parts, so you can hear ${d} alone.`);
+  A(k+'Pol','Polarity',0,1,0,'',0,`Flips the polarity of ${d}. Try it when two layers thin each other out.`);
+  A(k+'Nud','Nudge',-20,20,0,' ms',2,`Moves ${d} earlier or later in time. Use it to line up layers.`);
+  A(k+'Hp','HP',20,2000,20,' Hz',0,`High-pass for ${d}. 20 Hz is off.`,{log:1});
+  A(k+'Lp','LP',500,20000,20000,' Hz',0,`Low-pass for ${d}. 20 kHz is off.`,{log:1});
+  A(k+'Pan','Pan',-100,100,0,'',0,`Pan of ${d}. 0 is the centre.`);
+  A(k+'Wid','Width',0,200,100,' %',0,`Stereo width of ${d}. 100 keeps it as it is. Above 100 adds side content above about 250 Hz only, so the low end stays mono.`);
+  A(k+'Mono','Mono',0,1,0,'',0,`Forces ${d} to the centre with no width.`);
+ });
+ for(let s=1;s<=3;s++){const k='d'+s;
+  A(k+'on','On',0,1,0,'',0,`Turns distortion stage ${s} on or off.`);
+  A(k+'type','Type',0,5,s===1?0:3,'',0,'Kind of distortion: Drive, Transistor, Fuzz, Hard clip, Soft clip or Fold.');
+  A(k+'amt','Amount',0,100,50,' %',0,'How hard the stage is pushed. Level is matched, so it does not just get louder.');
+  A(k+'eqF','Pre-EQ Hz',100,3000,700,' Hz',0,'Centre of the EQ placed before this stage. Boosting 500 to 1000 Hz gives the distortion something to bite on.',{log:1});
+  A(k+'eqG','Pre-EQ',-12,18,0,' dB',1,'Gain of the EQ before this stage.');
+  A(k+'eqQ','Pre-EQ Q',0.3,4,0.8,'',2,'Width of the EQ before this stage. Lower is wider.',{log:1});
+  A(k+'tone','Tone',1000,20000,20000,' Hz',0,'Low-pass after this stage. 20 kHz is open.',{log:1});
+  A(k+'mix','Mix',0,100,100,' %',0,'How much distorted sound is blended with the sound entering the stage.');
+  ['T','B','S','L','R'].forEach((m,j)=>A(k+'m'+m,['Click','Body','Sub','Layers','Reverse'][j],0,1,m==='T'?0:1,'',0,'Tick which parts this stage distorts. A part that is not ticked passes by untouched until a later stage that includes it.'));
+ }
+ A('tokClean','Tok clean',0,1,0,'',0,'Keeps the click out of every distortion stage and the Purr Trio, so the tok stays clean and punchy. It is glued and limited with everything else.');
+ A('monoBelow','Mono below',20,300,120,' Hz',0,'Everything below this pitch is forced to mono, so the low end stays solid on any system. 20 Hz is off.',{log:1});
+ A('style','Style',0,5,0,'',0,'Starting point for a kind of kick: Euphoric, Raw, Hardcore, UK hardcore or Trance. Choosing one sets the knobs; they stay yours to tweak.');
+ A('rvOn','On',0,1,0,'',0,'Adds a reversed copy of the kick tail that swells in before the next kick, like the reverse bass in hardstyle.');
+ A('rvStart','Start',0,1400,150,' ms',0,'When the reversed tail begins, counted from the start of the kick.',{sk:2});
+ A('rvLen','Length',50,1400,300,' ms',0,'How long the reversed tail lasts. It ends loudest, right before the next hit.',{log:1});
+ A('rvLvl','Level',0,100,50,' %',0,'Level of the reversed tail.');
+ A('rvHp','HP',20,400,60,' Hz',0,'High-pass for the reversed tail, to keep the low end clear for the next kick.',{log:1});
+})();
 const S={};SPEC.forEach(s=>S[s.id]=s);
 const P={pol:1,env:null};SPEC.forEach(s=>P[s.id]=s.def);LK.forEach(k=>P[k]=k.endsWith('pol')?1:0);
 let bpm=138;
@@ -506,12 +545,12 @@ function envF(e,t){
   return e[e.length-1][1];}
 function validEnv(e){
   if(!Array.isArray(e)||e.length<2||e.length>8)return null;
-  const o=[];for(const a of e){if(!Array.isArray(a)||a.length!==3||!a.every(Number.isFinite))return null;o.push([clamp(a[0],0,100),clamp(a[1],20,4000),clamp(a[2],-1,1)]);}
+  const o=[];for(const a of e){if(!Array.isArray(a)||a.length!==3||!a.every(Number.isFinite))return null;o.push([clamp(a[0],0,ENVMAX),clamp(a[1],20,4000),clamp(a[2],-1,1)]);}
   for(let i=1;i<o.length;i++)if(o[i][0]<=o[i-1][0]+0.5)return null;
   return o;}
 function legacyToEnv(){
-  const sw=P.sweep,tl=P.tailHz,st=P.startHz,c=P.curve,fe=t=>tl+(st-tl)*Math.exp(-3*Math.pow(t/sw,c));
-  const T=[0,Math.min(sw,90),Math.min(100,Math.max(sw*2.4,sw+4))];
+  const sw=Math.max(P.sweep,1),tl=P.tailHz,st=P.startHz,c=P.curve,fe=t=>tl+(st-tl)*Math.exp(-3*Math.pow(t/sw,c));
+  let T1=Math.min(sw,ENVMAX*0.7);const T2=Math.min(ENVMAX,Math.max(sw*2.4,sw+4));if(T2<T1+2)T1=T2-2;const T=[0,T1,T2];
   const pts=T.map(x=>[x,fe(x),0]);pts[2][1]=tl;
   for(let i=0;i<2;i++){const m=(T[i]+T[i+1])/2,a=pts[i][1],b=pts[i+1][1],v=(Math.log(fe(m))-Math.log(a))/(Math.log(b)-Math.log(a));
     if(isFinite(v)&&v>0.02&&v<0.98)pts[i][2]=clamp(Math.log2(Math.log(v)/Math.log(0.5))/2,-1,1);}
@@ -577,73 +616,163 @@ function sauceFx(x,fs,p){
 }
 /* ---------- engine: offline render at 4x, decimate ---------- */
 const OS=4;
-function renderKick(p,sr){
-  const fs=sr*OS,hold=p.hold/1000,dec=p.decay/1000,len=hold+dec+0.025,N=Math.ceil(len*fs);
-  const x=new Float32Array(N);
+/* ---------- v2 engine: parts, stereo, distortion stages ---------- */
+function ap1Coef(fc,fs){const t=Math.tan(Math.PI*Math.min(fc,fs*0.4)/fs);return (t-1)/(t+1);}
+function decorr(x,fs){const N=x.length,s=new Float32Array(N),h=bqMake('hp',250,fs),h2=bqMake('hp',250,fs);
+  const A=[260,620,1400,3300].map(f=>ap1Coef(f,fs)),st=A.map(()=>[0,0]);
+  for(let i=0;i<N;i++){let v=bqRun(h2,bqRun(h,x[i]));
+    for(let q=0;q<4;q++){const o=A[q]*(v-st[q][1])+st[q][0];st[q][0]=v;st[q][1]=o;v=o;}s[i]=v;}
+  return s;}
+function stereoize(x,pan,wid,mono,fs){
+  if(mono){pan=0;wid=100;}
+  if(pan===0&&wid<=100)return [x];
+  const N=x.length,L=new Float32Array(N),R=new Float32Array(N),a=(pan/100+1)*Math.PI/4,gl=Math.cos(a)*Math.SQRT2,gr=Math.sin(a)*Math.SQRT2;
+  const k=wid>100?(wid-100)/100*0.7:0,s=k>0?decorr(x,fs):null;
+  for(let i=0;i<N;i++){const sd=s?k*s[i]:0;L[i]=gl*(x[i]+sd);R[i]=gr*(x[i]-sd);}
+  return [L,R];}
+function partMix(p,id,x,fs,solo){
+  const k='m'+id;
+  if(p[k+'Mute']>0.5||(solo&&!(p[k+'Solo']>0.5)))return null;
+  const g=Math.pow(10,p[k+'Lvl']/20)*(p[k+'Pol']>0.5?-1:1),N=x.length,nud=Math.round(p[k+'Nud']/1000*fs);
+  const hpOn=p[k+'Hp']>20.5,lpOn=p[k+'Lp']<19999;let y=x;
+  if(g!==1||nud!==0||hpOn||lpOn){y=new Float32Array(N);
+    const hp=hpOn?bqMake('hp',Math.min(p[k+'Hp'],fs*0.45),fs):null,lp=lpOn?bqMake('lp',Math.min(p[k+'Lp'],fs*0.45),fs):null;
+    for(let i=0;i<N;i++){const j=i-nud;let v=j>=0&&j<N?x[j]:0;if(hp)v=bqRun(hp,v);if(lp)v=bqRun(lp,v);y[i]=v*g;}}
+  return stereoize(y,p[k+'Pan'],p[k+'Wid'],p[k+'Mono']>0.5,fs);}
+function sumC(list,N){
+  const out=[new Float32Array(N)];if(list.some(C=>C.length===2))out.push(new Float32Array(N));
+  for(const C of list)for(let c=0;c<out.length;c++){const a=C[Math.min(c,C.length-1)],o=out[c];for(let i=0;i<N;i++)o[i]+=a[i];}
+  return out;}
+function legacyDist(C,fs,p){
+  const dr=p.drive/100,tr=p.trans/100,fz=p.fuzz/100;if(!(dr>0||tr>0||fz>0))return C;
+  const gd=1+7*Math.pow(dr,1.5),gt=1+4*tr,gf=1+12*fz,bf=0.15*fz,sf=u=>u/Math.sqrt(1+u*u),sb=sf(bf);
+  const N=C[0].length,m=Math.min(N,Math.floor(0.12*fs));let ri=0,ro=0;
+  const Y=C.map(c=>{const y=new Float32Array(N);
+    for(let i=0;i<N;i++){let v=c[i];
+      if(dr>0)v=Math.tanh(gd*v)/Math.tanh(gd*0.7);
+      if(tr>0){const u=v+0.5*tr*v*v;v=Math.tanh(gt*u)/Math.tanh(gt*0.7);}
+      if(fz>0)v=(sf(gf*v+bf)-sb)/sf(gf*0.7);
+      y[i]=v;if(i<m){ri+=c[i]*c[i];ro+=v*v;}}
+    return y;});
+  const mk=ro>1e-12?clamp(Math.sqrt(ri/ro),0.4,2.5):1;
+  return Y.map(y=>{for(let i=0;i<N;i++)y[i]=y[i]*mk;return y;});}
+/* one distortion stage: pre-EQ, nonlinearity (level independent), level match, mix, tone */
+function distStage(C,fs,o){
+  const N=C[0].length,amt=o.amt/100,g=1+30*Math.pow(amt,1.5),bf=0.15*amt,sf=u=>u/Math.sqrt(1+u*u),sbf=sf(bf);
+  const pre=C.map(c=>{const a=Float32Array.from(c);peqRun(a,fs,o.eqF,o.eqQ,o.eqG);return a;});
+  let pk=1e-9;for(const a of pre)for(let i=0;i<N;i++){const v=Math.abs(a[i]);if(v>pk)pk=v;}
+  const tg=Math.tanh(g),gF=1+(g-1)*0.2;
+  const f=o.type===0?(v=>Math.tanh(g*v)/tg)
+    :o.type===1?(v=>{const u=v+0.5*amt*v*v;return Math.tanh(g*u)/tg;})
+    :o.type===2?(v=>(sf(g*v+bf)-sbf)/sf(g))
+    :o.type===3?(v=>{const u=g*v;return u>1?1:u<-1?-1:u;})
+    :o.type===4?(v=>{let u=g*v;u=u>1?1:u<-1?-1:u;return 1.5*(u-u*u*u/3);})
+    :(v=>Math.sin(Math.PI/2*gF*v));
+  const m=Math.min(N,Math.floor(0.12*fs));let ri=0,ro=0;
+  const Y=pre.map(a=>{const y=new Float32Array(N);for(let i=0;i<N;i++){const v=f(a[i]/pk)*pk;y[i]=v;if(i<m){ri+=a[i]*a[i];ro+=v*v;}}return y;});
+  const mk=ro>1e-12?clamp(Math.sqrt(ri/ro),0.25,4):1,mx=o.mix/100;
+  const lp=o.tone<19500?C.map(()=>[bqMake('lp',Math.min(o.tone,fs*0.45),fs),bqMake('lp',Math.min(o.tone,fs*0.45),fs)]):null;
+  return C.map((c,ci)=>{const out=new Float32Array(N);
+    for(let i=0;i<N;i++){let v=c[i]*(1-mx)+Y[ci][i]*mk*mx;if(lp)v=bqRun(lp[ci][1],bqRun(lp[ci][0],v));out[i]=v;}
+    return out;});}
+function glueFxC(C,fs,p){
+  const N=C[0].length,w=p.sGlue/100;let pk0=1e-9;for(const c of C)pk0=Math.max(pk0,pkOfG(c));
+  const thr=pk0*Math.pow(10,p.gThr/20),ca=Math.exp(-1/(p.gAtk/1000*fs)),cr=Math.exp(-1/(p.gRel/1000*fs)),ex=1-1/p.gRat;
+  const nb=150,bin=Math.max(1,Math.floor(fs/1000)),lv=new Float32Array(nb).fill(1e-6),gr=new Float32Array(nb).fill(1);
+  let env=0;const Y=C.map(()=>new Float32Array(N));
+  for(let i=0;i<N;i++){let a=0;for(const c of C){const v=Math.abs(c[i]);if(v>a)a=v;}
+    env=a>env?ca*env+(1-ca)*a:cr*env+(1-cr)*a;
+    const g=env>thr?Math.pow(thr/env,ex):1,ge=1-w+w*g;for(let c=0;c<C.length;c++)Y[c][i]=C[c][i]*ge;
+    const b=(i/bin)|0;if(b<nb){if(a>lv[b])lv[b]=a;if(ge<gr[b])gr[b]=ge;}}
+  if(w>0){let pk1=1e-9;for(const y of Y)pk1=Math.max(pk1,pkOfG(y));const sc=pk0/pk1;for(let c=0;c<C.length;c++)for(let i=0;i<N;i++)C[c][i]=Y[c][i]*sc;}
+  if(p===P){const db=v=>20*Math.log10(Math.max(v,1e-6));let mg=0;const g2=Array.from(gr,db),l2=Array.from(lv,db);g2.forEach(v=>{if(v<mg)mg=v;});
+    GL={nb,lv:l2,gr:g2,thr:db(thr),pk:db(pk0),mg:w>0?mg:0,on:w>0};}}
+function limiterFxC(C,fs,p){
+  if(!p.lim)return;
+  const N=C[0].length,G=Math.pow(10,p.limG/20);let ceil=1e-9;for(const c of C)ceil=Math.max(ceil,pkOfG(c));
+  const L=Math.max(2,Math.round(0.0015*fs)),cr=Math.exp(-1/((p.limRel||8)/1000*fs));
+  const r=new Float32Array(N);for(let i=0;i<N;i++){let a=0;for(const c of C){const v=Math.abs(c[i]);if(v>a)a=v;}a*=G;r[i]=a>ceil?ceil/a:1;}
+  const gm=new Float32Array(N);for(let i=0;i<N;i++){let m=1;const e=Math.min(N,i+L);for(let j=i;j<e;j++)if(r[j]<m)m=r[j];gm[i]=m;}
+  const gs=new Float32Array(N);let prev=1;for(let i=0;i<N;i++){const v=gm[i];prev=v<prev?v:prev+(v-prev)*(1-cr);gs[i]=prev;}
+  const q=new Float64Array(N+1);for(let i=0;i<N;i++)q[i+1]=q[i]+gs[i];
+  for(let i=0;i<N;i++){const s=Math.max(0,i-L+1);const g=(q[i+1]-q[s]+(L-(i+1-s))*1)/L,m=Math.min(g,r[i]);for(let c=0;c<C.length;c++)C[c][i]=C[c][i]*G*m;}}
+let LASTST=null;
+function renderCore(p,sr){
+  const fs=sr*OS,hold=p.hold/1000,dec=p.decay/1000,len=hold+dec+0.025,Nd=Math.ceil(len*fs),fl=Math.floor(0.01*fs);
+  const revOn=p.rvOn>0.5,Nr=revOn?Math.ceil((p.rvStart+p.rvLen)/1000*fs)+fl:0,N=Math.max(Nd,Nr);
+  const tok=new Float32Array(N),body=new Float32Array(N),sub=new Float32Array(N);
   const w0=2*Math.PI*p.clickFreq/fs,al=Math.sin(w0)/(2*1.2),cw=Math.cos(w0);
   const b0=al/(1+al),b2=-al/(1+al),a1=-2*cw/(1+al),a2=(1-al)/(1+al);
   let x1=0,x2=0,y1=0,y2=0,seed=12345,phi=0;
-  const swl=(p.swell||0)/1000,shp=p.ampShape||1,tauC=(p.clickLen/1000)/4.6,sw=p.sweep/1000,twoPi=2*Math.PI;
+  const swl=(p.swell||0)/1000,shp=p.ampShape||1,tauC=(p.clickLen/1000)/4.6,sw=Math.max(p.sweep,0)/1000,twoPi=2*Math.PI;
   const bl=p.body/100,sl=p.sub/100,cl=p.clickLvl/100*1.1;
-  for(let i=0;i<N;i++){
+  for(let i=0;i<Nd;i++){
     const t=i/fs;
-    const f=p.env?envF(p.env,t*1000):p.tailHz+(p.startHz-p.tailHz)*Math.exp(-3*Math.pow(t/sw,p.curve));
+    const f=p.env?envF(p.env,t*1000):(sw>0?p.tailHz+(p.startHz-p.tailHz)*Math.exp(-3*Math.pow(t/sw,p.curve)):p.tailHz);
     phi+=twoPi*f/fs;
     const amp=t<hold?1:Math.pow(10,-3*Math.pow((t-hold)/dec,shp));
-    const swg=swl>0&&t<swl?Math.pow(10,-1.2*(1-t/swl)):1;
-    const tone=Math.sin(phi)*(bl*Math.exp(-t/0.035)+sl)*amp*swg;
+    const swg=swl>0&&t<swl?Math.pow(10,-1.2*(1-t/swl)):1,sn=Math.sin(phi)*amp*swg;
     seed=(seed*1664525+1013904223)>>>0;
     const n=seed/2147483648-1;
     const bp=b0*n+b2*x2-a1*y1-a2*y2;x2=x1;x1=n;y2=y1;y1=bp;
     const click=t<tauC*8?bp*Math.exp(-t/tauC):0;
-    x[i]=0.5*(tone+cl*click);
+    tok[i]=0.5*(cl*click);body[i]=0.5*(sn*bl*Math.exp(-t/0.035));sub[i]=0.5*(sn*sl);
   }
-  const pal=p.palign!==0,na=Math.min(N,Math.floor(0.004*fs));
-  for(let i=0;i<3;i++){const L=genLayer(p,i,fs,N);if(L){let sg=1;if(pal){let d=0;for(let q=0;q<na;q++)d+=x[q]*L[q];if(d<0)sg=-1;}for(let q=0;q<N;q++)x[q]+=sg*L[q];}}
-  {const fl=Math.floor(0.01*fs);for(let q=Math.max(0,N-fl);q<N;q++)x[q]*=(N-q)/fl;}
-  // colour stages (Purr Trio) with closed-loop RMS match
-  const dr=p.drive/100,tr=p.trans/100,fz=p.fuzz/100,any=dr>0||tr>0||fz>0;
-  if(any){
-    const gd=1+7*Math.pow(dr,1.5),gt=1+4*tr,gf=1+12*fz,bf=0.15*fz,sf=u=>u/Math.sqrt(1+u*u),sb=sf(bf);
-    const m=Math.min(N,Math.floor(0.12*fs));let ri=0,ro=0;
-    const y=new Float32Array(N);
-    for(let i=0;i<N;i++){
-      let v=x[i];
-      if(dr>0)v=Math.tanh(gd*v)/Math.tanh(gd*0.7);
-      if(tr>0){const u=v+0.5*tr*v*v;v=Math.tanh(gt*u)/Math.tanh(gt*0.7);}
-      if(fz>0)v=(sf(gf*v+bf)-sb)/sf(gf*0.7);
-      y[i]=v;if(i<m){ri+=x[i]*x[i];ro+=v*v;}
-    }
-    const mk=ro>1e-12?clamp(Math.sqrt(ri/ro),0.4,2.5):1;
-    for(let i=0;i<N;i++)x[i]=y[i]*mk;
-  }
-  sauceFx(x,fs,p);
-  glueFx(x,fs,p);
-  toneFx(x,fs,p);
-  limiterFx(x,fs,p);
-  // clip (smooth, normalised so full scale stays full scale) and DC block
-  const c=p.clip/100,gc=1+3*c,tg=Math.tanh(gc),R=1-twoPi*8/fs;
-  let px=0,py=0;
-  for(let i=0;i<N;i++){
-    let v=x[i];if(c>0)v=Math.tanh(gc*v)/tg;
-    const o=v-px+R*py;px=v;py=o;x[i]=o;
-  }
-  // decimate with windowed sinc
+  const pal=p.palign!==0,na=Math.min(N,Math.floor(0.004*fs)),acc=new Float32Array(na);
+  for(let q=0;q<na;q++)acc[q]=tok[q]+body[q]+sub[q];
+  const Ls=[0,1,2].map(i=>{const L=genLayer(p,i,fs,Nd);if(!L)return null;
+    let sg=1;if(pal){let d=0;for(let q=0;q<na;q++)d+=acc[q]*L[q];if(d<0)sg=-1;}
+    for(let q=0;q<na;q++)acc[q]=acc[q]+sg*L[q];
+    const o=new Float32Array(N);for(let q=0;q<Nd;q++)o[q]=sg*L[q];return o;});
+  for(const a of [tok,body,sub,...Ls])if(a)for(let q=Math.max(0,Nd-fl);q<Nd;q++)a[q]=a[q]*(Nd-q)/fl;
+  let rev=null;
+  if(revOn){const Lr=Math.min(Nd,Math.max(2,Math.round(p.rvLen/1000*fs))),st=Math.round(p.rvStart/1000*fs);
+    const seg=new Float32Array(Lr);let pk=1e-9;
+    for(let j=0;j<Lr;j++){const v=body[Nd-1-j]+sub[Nd-1-j];seg[j]=v;if(Math.abs(v)>pk)pk=Math.abs(v);}
+    const sc=(p.rvLvl/100)*0.5/pk,hp=p.rvHp>20.5?bqMake('hp',Math.min(p.rvHp,fs*0.45),fs):null;rev=new Float32Array(N);
+    const e=Math.min(fl,Lr>>1);
+    for(let j=0;j<Lr&&st+j<N;j++){let v=seg[j]*sc;if(hp)v=bqRun(hp,v);if(j>=Lr-e)v=v*(Lr-j)/e;rev[st+j]=v;}}
+  const anySolo=PID.some(id=>p['m'+id+'Solo']>0.5),src={T:tok,B:body,S:sub,L1:Ls[0],L2:Ls[1],L3:Ls[2],R:rev};
+  let groups=[];
+  for(const id of PID){if(!src[id])continue;const C=partMix(p,id,src[id],fs,anySolo);if(C)groups.push({C,has:new Set([id])});}
+  const clean=p.tokClean>0.5;
+  for(let s=1;s<=3;s++){const k='d'+s;if(!(p[k+'on']>0.5))continue;
+    const mask=new Set();if(p[k+'mT']>0.5&&!clean)mask.add('T');if(p[k+'mB']>0.5)mask.add('B');if(p[k+'mS']>0.5)mask.add('S');
+    if(p[k+'mL']>0.5){mask.add('L1');mask.add('L2');mask.add('L3');}if(p[k+'mR']>0.5)mask.add('R');
+    const sel=groups.filter(g=>[...g.has].some(h=>mask.has(h)));if(!sel.length)continue;
+    const rest=groups.filter(g=>!sel.includes(g)),bus=sumC(sel.map(g=>g.C),N);
+    const out=distStage(bus,fs,{type:p[k+'type']|0,amt:p[k+'amt'],eqF:p[k+'eqF'],eqG:p[k+'eqG'],eqQ:p[k+'eqQ'],tone:p[k+'tone'],mix:p[k+'mix']});
+    const has=new Set();sel.forEach(g=>g.has.forEach(h=>has.add(h)));groups=rest.concat([{C:out,has}]);}
+  const tokG=clean?groups.filter(g=>g.has.size===1&&g.has.has('T')):[],mainG=groups.filter(g=>!tokG.includes(g));
+  let C=legacyDist(sumC(mainG.map(g=>g.C),N),fs,p);
+  if(tokG.length)C=sumC([C].concat(tokG.map(g=>g.C)),N);
+  C.forEach(c=>sauceFx(c,fs,p));
+  glueFxC(C,fs,p);
+  C.forEach(c=>toneFx(c,fs,p));
+  limiterFxC(C,fs,p);
+  {const c=p.clip/100,gc=1+3*c,tg=Math.tanh(gc),R=1-twoPi*8/fs;
+   for(const x of C){let px=0,py=0;for(let i=0;i<N;i++){let v=x[i];if(c>0)v=Math.tanh(gc*v)/tg;const o=v-px+R*py;px=v;py=o;x[i]=o;}}}
+  if(C.length===2&&p.monoBelow>20.5){const h1=bqMake('hp',Math.min(p.monoBelow,fs*0.45),fs),h2=bqMake('hp',Math.min(p.monoBelow,fs*0.45),fs);
+    for(let i=0;i<N;i++){const m=(C[0][i]+C[1][i])/2,s=bqRun(h2,bqRun(h1,(C[0][i]-C[1][i])/2));C[0][i]=m+s;C[1][i]=m-s;}}
   const M=48,h=new Float64Array(2*M+1),fc=0.45*sr/fs;let hs=0;
   for(let k=0;k<=2*M;k++){const d=k-M,s=d===0?2*fc:Math.sin(2*Math.PI*fc*d)/(Math.PI*d);
     const wv=0.42-0.5*Math.cos(2*Math.PI*k/(2*M))+0.08*Math.cos(4*Math.PI*k/(2*M));h[k]=s*wv;hs+=h[k];}
   for(let k=0;k<=2*M;k++)h[k]/=hs;
-  const No=Math.floor(N/OS),out=new Float32Array(No),g=Math.pow(10,p.out/20)*p.pol;
-  for(let j=0;j<No;j++){
-    let a=0;const c0=j*OS-M;
-    for(let k=0;k<=2*M;k++){const idx=c0+k;if(idx>=0&&idx<N)a+=h[k]*x[idx];}
-    a*=g;const ab=Math.abs(a);
-    if(ab>0.8)a=Math.sign(a)*(0.8+0.2*Math.tanh((ab-0.8)/0.2));
-    out[j]=a;
-  }
-  {const cl=Math.pow(10,(p.ceil===undefined?-0.3:p.ceil)/20),tp=truePeak(out);if(tp>cl){const sc=cl/tp;for(let j=0;j<No;j++)out[j]*=sc;}}
-  return out;
+  const No=Math.floor(N/OS),g=Math.pow(10,p.out/20)*p.pol;
+  const outs=C.map(x=>{const out=new Float32Array(No);
+    for(let j=0;j<No;j++){let a=0;const c0=j*OS-M;
+      for(let k=0;k<=2*M;k++){const idx=c0+k;if(idx>=0&&idx<N)a+=h[k]*x[idx];}
+      a*=g;const ab=Math.abs(a);if(ab>0.8)a=Math.sign(a)*(0.8+0.2*Math.tanh((ab-0.8)/0.2));out[j]=a;}
+    return out;});
+  {const cl=Math.pow(10,(p.ceil===undefined?-0.3:p.ceil)/20);let tp=0;for(const o of outs)tp=Math.max(tp,truePeak(o));
+   if(tp>cl){const sc=cl/tp;for(const o of outs)for(let j=0;j<No;j++)o[j]*=sc;}}
+  return outs;
 }
+function renderKick(p,sr){
+  const R=renderCore(p,sr);LASTST=R;
+  if(R.length===1)return R[0];
+  const m=new Float32Array(R[0].length);for(let i=0;i<m.length;i++)m[i]=(R[0][i]+R[1][i])/2;return m;}
+function renderKickStereo(p,sr){const R=renderCore(p,sr);return R.length===2?R:[R[0],R[0]];}
 /* true peak: 4x interpolation with a windowed sinc, so inter-sample peaks are counted */
 const TPH=(()=>{const T=16,h=[];for(let ph=1;ph<4;ph++){const a=[];for(let k=-T+1;k<=T;k++){const d=k-ph/4,s=Math.abs(d)<1e-9?1:Math.sin(Math.PI*d)/(Math.PI*d),w=0.5+0.5*Math.cos(Math.PI*d/T);a.push(s*w);}h.push(a);}return {T,h};})();
 function truePeak(b){let m=0;for(let i=0;i<b.length;i++){const a=Math.abs(b[i]);if(a>m)m=a;}
@@ -725,8 +854,8 @@ function setLoop(on){
 
 /* ---------- knobs ---------- */
 const knobs={};
-function n2v(s,n){return s.log?s.min*Math.pow(s.max/s.min,n):s.min+(s.max-s.min)*n;}
-function v2n(s,v){return s.log?Math.log(v/s.min)/Math.log(s.max/s.min):(v-s.min)/(s.max-s.min);}
+function n2v(s,n){return s.log?s.min*Math.pow(s.max/s.min,n):s.sk?s.min+(s.max-s.min)*Math.pow(n,s.sk):s.min+(s.max-s.min)*n;}
+function v2n(s,v){return s.log?Math.log(v/s.min)/Math.log(s.max/s.min):s.sk?Math.pow(Math.max(0,(v-s.min)/(s.max-s.min)),1/s.sk):(v-s.min)/(s.max-s.min);}
 function fmt(s,v){return v.toFixed(s.dec)+s.unit;}
 function arc(r,a0,a1){const p=a=>[r*Math.sin(a*Math.PI/180),-r*Math.cos(a*Math.PI/180)];
   const[a,b]=[p(a0),p(a1)];return`M${a[0].toFixed(2)} ${a[1].toFixed(2)} A${r} ${r} 0 ${a1-a0>180?1:0} 1 ${b[0].toFixed(2)} ${b[1].toFixed(2)}`;}
@@ -753,7 +882,7 @@ function mkKnob(parent,id,sm){
 let dirty=true,flash=0,noteCache={},lastRef=0;
 const SAUCE_IDS=['sPunch','sThump','sBloom','sCrack','sLoud'];
 function set(id,v){if(SAUCE_IDS.includes(id)&&P.sauce<=0&&S.sauce){P.sauce=100;if(knobs.sauce)knobs.sauce.ui();}const s=S[id];v=clamp(v,s.min,s.max);const old=P[id];P[id]=v;if(knobs[id])knobs[id].ui();
-  if(P.env){if(id==='startHz')P.env[0][1]=P.startHz;else if(id==='tailHz')P.env[P.env.length-1][1]=P.tailHz;else if(id==='sweep'&&old>0){const E=P.env,n=E.length;let r=v/old;if(E[n-1][0]*r>100)r=100/E[n-1][0];let gap=1e9;for(let i=1;i<n;i++)gap=Math.min(gap,E[i][0]-E[i-1][0]);if(gap*r<1)r=1/gap;for(let i=1;i<n;i++)E[i][0]=Math.min(100,E[i][0]*r);}
+  if(P.env){if(id==='startHz')P.env[0][1]=P.startHz;else if(id==='tailHz')P.env[P.env.length-1][1]=P.tailHz;else if(id==='sweep'){const E=P.env,n=E.length;let r=Math.max(v,1)/Math.max(old,1);if(E[n-1][0]*r>ENVMAX)r=ENVMAX/E[n-1][0];let gap=1e9;for(let i=1;i<n;i++)gap=Math.min(gap,E[i][0]-E[i-1][0]);if(gap*r<1)r=1/gap;for(let i=1;i<n;i++)E[i][0]=Math.min(ENVMAX,E[i][0]*r);}
     else if(id==='curve'&&old>0){const d=Math.log2(v/old)/2;P.env.forEach((a,i)=>{if(i<P.env.length-1)a[2]=clamp(a[2]+d,-1,1);});}
     envUi();}
   if(id==='tailHz')syncKey();dirty=true;presetEdited();}
@@ -1177,7 +1306,7 @@ function updateChips(){
 function refresh(){
   const t0=performance.now();
   noteCache={};buf=renderKick(P,sr);mags=spectrumDb(buf,sr);
-  if(ctx){const ab=ctx.createBuffer(1,buf.length,sr);ab.copyToChannel(buf,0);curBuf=ab;}
+  if(ctx){const R=LASTST||[buf],ab=ctx.createBuffer(R.length,buf.length,sr);R.forEach((c,i)=>ab.copyToChannel(c,i));curBuf=ab;}
   updateChips();drawPitch();drawGlue();drawWave();drawSpec();drawGap();drawLayers();
   window.__renderMs=performance.now()-t0;
 }
@@ -1456,7 +1585,7 @@ $('#refBtn').addEventListener('click',()=>{const i=document.createElement('input
 $('#matchBtn').addEventListener('click',matchRef);
 $('#refClr').addEventListener('click',()=>{REF=null;REFMSG='';setRefMsg('');$('#matchBtn').hidden=true;$('#refClr').hidden=true;drawSpec();});
 {const cs=$('#cvSpec');cs.addEventListener('dragover',e=>{e.preventDefault();});cs.addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer&&e.dataTransfer.files[0];if(f)loadRefFile(f);});}
-window.__kk={bankBuf,setRef,matchRef,costNow:()=>featDist(featOf(renderKick(P,sr),sr),REF.feat),get REF(){return REF;},truePeak,lufs400,wavBlob:()=>wavBlob(),getGL:()=>GL,P,BANK,SRCN,renderKick,SPEC,FACTORY,spectrumDb,load,set,get sr(){return sr;},get buf(){return buf;},refresh};
+window.__kk={bankBuf,setRef,matchRef,costNow:()=>featDist(featOf(renderKick(P,sr),sr),REF.feat),get REF(){return REF;},truePeak,lufs400,wavBlob:()=>wavBlob(),getGL:()=>GL,P,BANK,SRCN,renderKick,renderKickStereo,SPEC,FACTORY,spectrumDb,load,set,get sr(){return sr;},get buf(){return buf;},refresh};
 })();
 </script>
 </body></html>
