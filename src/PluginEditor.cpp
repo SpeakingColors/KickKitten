@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "Studio87Link.h"
+#include "ui/Wood.h"
 #include <thread>
 #include <functional>
 #include <BinaryData.h>
@@ -206,7 +207,6 @@ struct KickEditor::Content : public Component, private Timer
     void hideTip() { tipTarget = nullptr; tipDelay = 0; tipBox.setVisible (false); }
     void timerCallback() override;
     void paint (Graphics& g) override;
-    void paintWood (Graphics& g, Rectangle<int> r, bool left);
     void paintChrome (Graphics& g);
 
     // helpers used by the builders
@@ -1049,24 +1049,10 @@ void KickEditor::Content::buildGlueRender()
 }
 
 //==============================================================================
-void KickEditor::Content::paintWood (Graphics& g, Rectangle<int> r, bool left)
-{
-    uint32_t s = left ? 7u : 19u; auto rnd = [&] { s = s * 1664525u + 1013904223u; return (double) s / 4294967296.0; };
-    const int w = r.getWidth(), h = r.getHeight();
-    g.setColour (Colour (0xff3d2210)); g.fillRect (r);
-    for (int x = 0; x < w; ++x)
-    {
-        const double a = rnd(); g.setColour (Colour::fromFloatRGBA (123 / 255.f, 74 / 255.f, 38 / 255.f, (float) (0.4 * a))); const double w1 = 1 + std::floor (rnd() * 2); g.fillRect (Rectangle<float> ((float) (r.getX() + x), (float) r.getY(), (float) w1, (float) h));
-        const double b = rnd(); g.setColour (Colour::fromFloatRGBA (90 / 255.f, 52 / 255.f, 25 / 255.f, (float) (0.75 * b))); g.fillRect (Rectangle<float> ((float) (r.getX() + x) + 0.5f, (float) r.getY(), 1.f, (float) h));
-        if (rnd() < 0.25) { g.setColour (Colour::fromFloatRGBA (20 / 255.f, 10 / 255.f, 4 / 255.f, 0.35f)); g.fillRect (Rectangle<float> ((float) (r.getX() + x), (float) r.getY() + (float) (rnd() * h * 0.2), 1.f, (float) h)); }
-    }
-    g.setColour (Colours::black); g.fillRect (Rectangle<float> (left ? (float) r.getRight() - 1.5f : (float) r.getX(), (float) r.getY(), 1.5f, (float) h));
-}
-
 void KickEditor::Content::paint (Graphics& g)
 {
     g.fillAll (col::ground);
-    paintWood (g, { 0, 0, 52, kH }, true); paintWood (g, { kW - 52, 0, 52, kH }, false);
+    catui::paintWalnut (g, { 0, 0, 52, kH }, true); catui::paintWalnut (g, { kW - 52, 0, 52, kH }, false);
     for (auto& it : kItems)
     {
         const Rectangle<int> r (it.x, it.y, it.w, it.h); const String tag (it.tag);
