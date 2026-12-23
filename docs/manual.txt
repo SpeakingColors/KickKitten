@@ -27,6 +27,12 @@ This is a test build. The sound engine was checked by numbers against the mockup
 - Watch the meter. Ceiling sets the true-peak limit of the finished kick.
 - Save your own presets with Save; they are plain files you can copy and share.
 
+# About and updates
+- The About & Support window has two buttons for updates and the source code.
+- Open Studio 87 Gear Updater: opens Studio 87 Gear Updater to check this plugin for updates. Nothing is sent anywhere. If it is not installed, the GitHub page opens instead and a one-line note tells you so.
+- Open on GitHub: opens this plugin's home page on GitHub in your browser. Nothing is sent by the plugin.
+- Get Studio 87 Gear Updater from github.com/SpeakingColors/gearupdater/releases.
+
 # Install
 - The installer for your system is in the zip, with an uninstaller. Everything works offline.
 - Your saved presets are kept when you uninstall unless you choose to delete them.

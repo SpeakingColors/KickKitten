@@ -206,6 +206,8 @@ if tips:
     for t in tips: story.append(Paragraph("&bull; " + esc(t), B))
 story.append(Paragraph("Factory presets", H2))
 story.append(Paragraph(esc(", ".join(p["name"] for p in presets)), B))
+story.append(Paragraph("About and updates", H2))
+for t in bullets("About and updates"): story.append(Paragraph("&bull; " + esc(t), B))
 story.append(Paragraph("Install, remove and your saved presets", H2))
 for t in bullets("Install"): story.append(Paragraph("&bull; " + esc(t), B))
 story.append(Paragraph("See INSTALL.txt in the zip for the exact steps and folders on each system.", B))
