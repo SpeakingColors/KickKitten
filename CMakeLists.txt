@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(KickKitten VERSION 0.2.2 LANGUAGES C CXX)
+project(KickKitten VERSION 0.2.3 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -18,7 +18,7 @@ if(KICKKITTEN_BUILD_PLUGIN)
     FetchContent_MakeAvailable(juce)
   endif()
 
-  juce_add_binary_data(KickKittenData SOURCES assets/bank.bin
+  juce_add_binary_data(KickKittenData SOURCES assets/bank.bin packaging/icon/kickkitten.svg
     assets/fonts/BarlowCondensed-Regular.ttf assets/fonts/BarlowCondensed-SemiBold.ttf assets/fonts/BarlowCondensed-Bold.ttf
     assets/fonts/JetBrainsMono-Regular.ttf assets/fonts/JetBrainsMono-SemiBold.ttf)
   set_target_properties(KickKittenData PROPERTIES POSITION_INDEPENDENT_CODE ON)

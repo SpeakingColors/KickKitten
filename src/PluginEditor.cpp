@@ -1072,11 +1072,8 @@ void KickEditor::Content::paint (Graphics& g)
     if (auto* hd = byId ("hdr"))
     {
         const Rectangle<int> r (hd->x, hd->y, hd->w, hd->h);
-        static const Path head = Drawable::parseSVGPath ("M9 6 L25 18 Q32 15.5 39 18 L55 6 L58 33 Q58 55 32 60 Q6 55 6 33 Z");
-        g.setColour (col::text); g.fillPath (head, AffineTransform::scale (30.f / 64.f).translated ((float) r.getX() + 2, (float) r.getY() + 2));
-        g.setColour (col::ground);
-        Path e1; e1.addPath (Drawable::parseSVGPath ("M12 28 Q22 26 30 36 Q18 37 12 28 Z")); e1.addPath (Drawable::parseSVGPath ("M52 28 Q42 26 34 36 Q46 37 52 28 Z")); e1.addPath (Drawable::parseSVGPath ("M29.5 45 H34.5 L32 49 Z"));
-        g.fillPath (e1, AffineTransform::scale (30.f / 64.f).translated ((float) r.getX() + 2, (float) r.getY() + 2));
+        static const std::unique_ptr<Drawable> logo = [] { auto x = parseXML (String::fromUTF8 (BinaryData::kickkitten_svg, BinaryData::kickkitten_svgSize)); return x ? Drawable::createFromSVG (*x) : nullptr; }();
+        if (logo) logo->drawWithin (g, Rectangle<float> ((float) r.getX(), (float) r.getY() - 1.f, 36.f, 36.f), RectanglePlacement::centred, 1.f);
         g.setColour (col::text); g.setFont (sans (22.f, true, 0.06f)); g.drawText ("KICK KITTEN", r.getX() + 42, r.getY(), 170, r.getHeight(), Justification::centredLeft, false);
         g.setColour (col::cap); g.setFont (sans (11.f, false, 0.14f)); g.drawText ("STUDIO 87", r.getX() + 163, r.getY() + 4, 100, r.getHeight() - 8, Justification::centredLeft, false);
     }

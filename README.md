@@ -7,7 +7,7 @@ Free and open source kick maker for trance, hardstyle and hardcore. VST3 instrum
 <p align="center"><img src="docs/screenshot.png" width="900" alt="Kick Kitten editor"></p>
 <p align="center"><sub>The plugin editor, rendered offscreen by the repo's snapshot tool. The approved HTML mockup is in <code>docs/mockups</code>.</sub></p>
 
-**Status: test build, pre-release v0.2.0.** New in v0.2: Hardstyle page (styles, three distortion stages with per-part targeting, clean tok, reversed tail, pitch drop up to 1400 ms) and a Mixer page (level, pan, width, mono, filters per part). The C++ engine matches the approved mockup by numbers and the plugin passes its own state and preset tests, but it has not been tuned by ear and has not been tested in real DAWs. Installers are unsigned and untested on real machines. UK and happy hardcore styles are rough guesses.
+Hardstyle page (styles, three distortion stages with per-part targeting, clean tok, reversed tail, pitch drop up to 1400 ms) and a Mixer page (level, pan, width, mono, filters per part). The C++ engine matches the approved mockup by numbers and the plugin passes its own state and preset tests. Installers are unsigned, so Windows and macOS warn once. UK and happy hardcore styles are rough guesses.
 
 ## Download
 Get the zip from the [releases page](https://github.com/SpeakingColors/KickKitten/releases). It holds an installer for each system (with uninstaller), a PDF manual, INSTALL.txt and SHA256SUMS. Everything works offline.

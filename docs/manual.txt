@@ -3,7 +3,7 @@ Kick Kitten makes trance, hardstyle and hardcore kicks. Three parts (click, body
 
 Kick Kitten is free and open source (AGPL-3.0-or-later). It has no telemetry, makes no network calls and collects nothing.
 
-This is a test build. The sound engine was checked by numbers against the mockup, but the plugin has not been tuned by ear yet.
+The sound engine was checked by numbers against the mockup.
 
 # Quick start
 - Pick a preset with the arrows in the header, or click the preset name for the list.

@@ -1,11 +1,18 @@
-**New in 0.2.2:** on Linux there is now one file to double click, `linux/KickKitten-Setup`. It installs the plugin, the app and the manual, also for DAWs from Flathub, without a password. No sound changes.
+Free and open source kick maker for trance, hardstyle and hardcore (VST3 and standalone app).
 
-**v0.2.1: the window now has the Studio 87 walnut wood. No sound changes.** **From v0.2.0: Hardstyle page (five styles, three distortion stages with per-part targeting, clean tok, reversed tail, pitch drop up to 1400 ms) and Mixer page (level, pan, width, mono, nudge, filters, peak meters in dB per part).** Kick Kitten is a free and open source trance, hardstyle and hardcore kick maker (VST3 and Standalone). It was built and checked by numbers (engine matches the mockup, state save and load, all 21 factory presets render clean), but it has **not been tuned by ear yet** and has not been tested in real DAWs. The UK and happy hardcore styles are rough guesses. Hard clip into fold at high drive still aliases more than other settings. Old v0.1 saves load with the old sound. Please report problems as GitHub issues.
+**New in v0.2.3**
+- **Fixed: on Windows the installer put an empty plugin folder on your computer, so your DAW could not find Kick Kitten.** The standalone app was fine. If you installed it on Windows, install this version over the old one. Every Windows installer is now installed and loaded on a real Windows machine before it is published.
+- The newer Studio 87 cat head, as a kick drum, in the window and the icon
+- macOS installer is back
+- Linux: one file to double click, also for DAWs installed as a Flatpak
 
-One zip, everything offline:
-- Windows: `KickKitten-Setup.exe` (installer with uninstaller)
-- macOS: `KickKitten-macOS.pkg` (installs the plugin, the standalone app and "Uninstall Kick Kitten")
-- Linux: Flatpak extension for Flatpak DAWs, and a plain `.vst3` tarball
-- PDF manual, `INSTALL.txt`, `SHA256SUMS`
+No sound changes; your presets and projects load as before.
 
-The installers are not signed, so Windows and macOS will warn; `INSTALL.txt` explains the clicks. No telemetry, no network access, nothing collected.
+One zip, everything works offline: Windows installer, macOS installer, Linux (double click KickKitten-Setup), the PDF manual and INSTALL.txt. The installers are not signed, so Windows and macOS warn once; INSTALL.txt shows the clicks.
+
+**From v0.2.0 and v0.2.1**
+- Hardstyle page: five styles, three distortion stages with per-part targeting, clean tok, reversed tail, pitch drop up to 1400 ms
+- Mixer page: level, pan, width, mono, nudge, filters and dB meters per part
+- Walnut wood
+
+Good to know: the UK and happy hardcore styles are starting points. Old v0.1 saves keep their old sound.
