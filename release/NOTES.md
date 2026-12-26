@@ -16,3 +16,5 @@ One zip, everything works offline: Windows installer, macOS installer, Linux (do
 - Walnut wood
 
 Good to know: the UK and happy hardcore styles are starting points. Old v0.1 saves keep their old sound.
+
+**Good to know:** the sound is measured and tested by numbers, not tuned by ear yet. The installers and the plugin have been run on build machines only, not yet by hand on many computers or in every DAW. Please report anything odd on GitHub.
